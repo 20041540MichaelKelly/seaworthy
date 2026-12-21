@@ -187,7 +187,7 @@ cat > src/lib/makegood.ts <<'X'
 /** Views we owe an advertiser when a campaign falls short, plus 10% for the trouble. */
 export function makeGood(booked: number, delivered: number): number {
   if (delivered >= booked) return 0;
-  return Math.ceil((booked - delivered) * 1.1);
+  return Math.ceil(((booked - delivered) * 11) / 10);
 }
 X
 t > src/lib/makegood.test.ts <<'X'

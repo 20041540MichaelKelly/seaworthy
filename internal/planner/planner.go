@@ -467,7 +467,8 @@ func (s *Session) prove(plan *model.Plan, nodes []Node, pick []string, free func
 		}
 		wt.Git("clean", "-fdq")
 		wt.Git("checkout", "-q", "--", ".") // drop anything the last test run edited
-		if _, err := wt.Git("merge", "--no-ff", "--no-edit", "-m", "Merge "+n, plan.PR(n).Head); err != nil {
+		if _, err := wt.Git("merge", "--no-ff", "--no-edit",
+			"-m", "Merge "+n, plan.PR(n).Head); err != nil {
 			undo()
 			return "git cannot merge it on top of the ones before it"
 		}
@@ -475,7 +476,8 @@ func (s *Session) prove(plan *model.Plan, nodes []Node, pick []string, free func
 		if tests {
 			if why, ok := verify(); !ok {
 				undo()
-				return "fine alone and with each other pull request, but once the ones before it are in, " + why
+				return "fine alone and with each other pull request, " +
+					"but once the ones before it are in, " + why
 			}
 			proof = "merged, then " + strings.Join(s.Policy.Verify, " and ") + " passed"
 		}
