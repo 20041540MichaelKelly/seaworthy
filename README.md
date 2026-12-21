@@ -4,7 +4,7 @@
 
 Every pull request can be green and `main` can still break: a test that checks nothing, a package an AI made up, a manifest the next Kubernetes release refuses to run, two people fixing the same ticket in two places. Different tools catch each of these. None of them decides. Seaworthy runs them together and gives one answer for the whole repository.
 
-[Watch the narrated demo](docs/demo.mp4) (3 min 16 s, recorded before the acceptance criteria check was added)
+[Watch the narrated demo](docs/demo.mp4) (3 min 10 s)
 
 ```
 4 of 14 pull requests can merge now, in this order.
