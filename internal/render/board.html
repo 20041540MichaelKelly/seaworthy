@@ -36,6 +36,11 @@ section+section{border-top:2px solid var(--ink);margin-top:64px;padding-top:40px
 .land li+li,.plain li+li{margin-top:14px}
 .land p,.plain p{margin:2px 0 0}
 .why{color:var(--stop)}
+.tix{columns:2 420px;column-gap:44px}
+.tk{break-inside:avoid;border-top:2px solid var(--ink);padding:12px 0 20px}
+.tk ul{margin-top:12px}.tk li{padding-left:34px;position:relative}.tk li .t{font-weight:400}
+.tk li::before{position:absolute;left:0;top:0;font-weight:700}
+.yes::before{content:"✓";color:var(--go)}.no::before{content:"✗";color:var(--stop)}
 .scroll{overflow-x:auto}
 table{border-collapse:collapse;width:100%;min-width:680px}
 th{text-align:left;font-weight:400;color:var(--soft);padding:8px 14px 8px 0;border-bottom:2px solid var(--ink)}
@@ -70,6 +75,7 @@ code{font:.86rem/1.4 ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywher
 </li>{{end}}</ol></div>{{end}}
 {{if .Fix}}<h2>Needs a fix first</h2><div class="land"><ul>{{range .Fix}}<li><span class="t">{{if .PR.URL}}<a href="{{.PR.URL}}">{{num .PR}} {{.PR.Title}}</a>{{else}}{{.PR.Title}}{{end}}</span><span class="b">{{.PR.Name}}{{with .PR.Author}}, {{.}}{{end}}</span><p class="why">{{.Slot.Reason}}</p></li>{{end}}</ul></div>{{end}}
 {{if .Loose}}<h2>Cannot merge yet</h2><ul class="plain">{{range .Loose}}<li><span class="t">{{.PR.Title}}</span><span class="b">{{.PR.Name}}</span><p>{{with .Slot.WaitFor}}Waits for {{.}}: {{end}}{{.Slot.Reason}}</p></li>{{end}}</ul>{{end}}
+{{if .Tickets}}<h2>What the tickets would get</h2><div class="tix">{{range .Tickets}}<div class="tk"><span class="t">{{if .URL}}<a href="{{.URL}}">{{.Key}}</a>{{else}}{{.Key}}{{end}} {{.Title}}</span><ul class="plain">{{range .Lines}}<li class="{{if .Done}}yes{{else}}no{{end}}"><span class="t">{{.Text}}</span><span class="b">{{.ID}}: {{.State}}{{with .PR}}, {{.}}{{end}}</span></li>{{end}}</ul></div>{{end}}</div>{{end}}
 {{if .Soft}}<h2>For a person to confirm</h2><ul class="plain">{{range .Soft}}<li><span class="t">{{.A}} with {{.B}}</span><p>{{.Title}}</p></li>{{end}}</ul>{{end}}
 {{if .PRs}}<h2>Each check, each pull request</h2>
 <div class="scroll"><table><thead><tr><th>Pull request</th>{{range .Gates}}<th>{{.}}</th>{{end}}</tr></thead><tbody>

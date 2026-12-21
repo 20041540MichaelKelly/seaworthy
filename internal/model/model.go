@@ -47,7 +47,29 @@ type Gate struct {
 	Summary  string    `json:"summary"`
 	Findings []Finding `json:"findings,omitempty"`
 	Seconds  float64   `json:"seconds"`
+
+	// Only the criteria gate fills these in.
+	Claims []Claim `json:"claims,omitempty"` // what the ticket asked for, and whether it is shown
+	Kept   []Claim `json:"kept,omitempty"`   // promises already on the base branch
+	Basis  string  `json:"basis,omitempty"`  // hash of the criteria it was judged against
 }
+
+// Claim is one acceptance criterion and what the evidence says about it.
+type Claim struct {
+	ID    string `json:"id"`
+	Text  string `json:"text"`
+	State string `json:"state"` // see the constants below
+}
+
+// States of a claim.
+const (
+	Shown  = "shown"   // a test passes, and failed before this change
+	ByHand = "by hand" // a person tried it on this commit
+	Doubt  = "doubt"   // there is a test, but it does not settle it
+	Absent = "absent"  // nothing shows it
+	Broken = "broken"  // its test fails
+	Kept   = "kept"    // a promise that still holds
+)
 
 // PR is one candidate change: a pull request, or a local branch.
 type PR struct {
@@ -179,6 +201,34 @@ type Plan struct {
 	Tree      string     `json:"tree,omitempty"`
 	Notes     []string   `json:"notes,omitempty"`
 	Seconds   float64    `json:"seconds"`
+	Tickets   []Ticket   `json:"tickets,omitempty"`
+}
+
+// Ticket is one ticket seen across every open pull request.
+type Ticket struct {
+	Key   string `json:"key"`
+	Title string `json:"title"`
+	URL   string `json:"url,omitempty"`
+	Lines []Line `json:"lines"`
+}
+
+// Line is one criterion on a ticket and where it has got to.
+type Line struct {
+	ID    string `json:"id"`
+	Text  string `json:"text"`
+	Done  bool   `json:"done"`  // true once the plan merges
+	State string `json:"state"` // in words
+	PR    string `json:"pr,omitempty"`
+}
+
+// Gate returns one gate's result, or nil.
+func (p *PR) Gate(name string) *Gate {
+	for i := range p.Gates {
+		if p.Gates[i].Name == name {
+			return &p.Gates[i]
+		}
+	}
+	return nil
 }
 
 func (p *Plan) PR(name string) *PR {

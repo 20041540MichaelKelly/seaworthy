@@ -14,7 +14,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Reads the ticket. This is the only job that sees the Jira token, and it never
+  # checks out or runs pull request code.
+  tickets:
+    if: github.event.pull_request.draft == false
+    runs-on: __RUNNER__
+    steps:
+      - uses: __ACTION__
+        with:
+          command: tickets
+          about: "${{ github.event.pull_request.head.ref }} ${{ github.event.pull_request.title }}"
+          jira-url: ${{ vars.JIRA_BASE_URL }}
+          jira-email: ${{ vars.JIRA_EMAIL }}
+          jira-token: ${{ secrets.JIRA_API_TOKEN }}
+          jira-field: ${{ vars.JIRA_CRITERIA_FIELD }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: seaworthy-tickets
+          path: ${{ runner.temp }}/seaworthy-tickets
+          if-no-files-found: ignore
+          retention-days: 1
+
   check:
+    needs: tickets
     if: github.event.pull_request.draft == false
     runs-on: __RUNNER__
     timeout-minutes: 60
@@ -24,12 +46,16 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true # no Jira set up
+        with: { name: seaworthy-tickets, path: "${{ runner.temp }}/seaworthy-tickets" }
       # Add setup steps your project needs here: pnpm, a Python version, service containers.
       - uses: __ACTION__
         with:
           command: check
           base: ${{ github.event.pull_request.base.sha }}
           head: ${{ github.event.pull_request.head.sha }}
+          about: "${{ github.event.pull_request.head.ref }} ${{ github.event.pull_request.title }}"
           tools-token: ${{ secrets.SEAWORTHY_TOOLS_TOKEN }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

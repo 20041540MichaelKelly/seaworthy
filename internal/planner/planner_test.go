@@ -1,6 +1,7 @@
 package planner
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/20041540MichaelKelly/seaworthy/internal/criteria"
 	"github.com/20041540MichaelKelly/seaworthy/internal/model"
 	"github.com/20041540MichaelKelly/seaworthy/internal/policy"
 )
@@ -258,6 +260,63 @@ func TestEarlierResults(t *testing.T) {
 	save(sha, pol.Hash(), "block") // its own verdict is ignored
 	if p := r.plan(use); p.Slot("a").Place != model.Fix {
 		t.Error("trusted the stored verdict over the gates")
+	}
+}
+
+func TestCriteriaAcrossPullRequests(t *testing.T) {
+	r := newRepo(t, `{"gates":{"shipshape":{"mode":"off"},"criteria":{"mode":"block","projects":["ADS"],"run":"sh report.sh"}},"verify":["sh run.sh"]}`)
+	// A criterion's test passes when a file of that name exists; ADS-9.1 is the
+	// promise that there are never more than two of them.
+	r.write("report.sh", `echo '<testsuites>'
+for f in ADS*.txt; do [ -e "$f" ] && echo "<testcase name=\"[${f%.txt}] thing works\"/>"; done
+[ $(ls ADS*.txt 2>/dev/null | wc -l) -le 2 ] && echo '<testcase name="[ADS-9.1] never more than two"/>' || echo '<testcase name="[ADS-9.1] never more than two"><failure/></testcase>'
+echo '</testsuites>'
+`)
+	r.write("run.sh", "[ $(ls ADS*.txt 2>/dev/null | wc -l) -le 2 ]\n")
+	r.commit("runner")
+	r.branch("main", "a/ADS-1.1", "ADS-1.1.txt")
+	r.branch("main", "b/ADS-1.2", "ADS-1.2.txt")
+	r.branch("main", "c/ADS-2", "ADS-2.1.txt")
+	r.branch("main", "d/ADS-1.1", "ADS-1.1.txt", "d.txt")
+	book := func(extra string) criteria.Book {
+		b, err := criteria.File{Tickets: []criteria.FileTicket{{Key: "ADS-1", Criteria: []string{"first thing", "second thing", "third thing"}}, {Key: "ADS-2", Criteria: []string{"other thing" + extra}}}}.Book()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	with := func(extra string) func(*Options) { return func(o *Options) { o.Tickets = book(extra) } }
+	p := r.plan(with(""))
+	r.expect(p, "c/ADS-2", model.Hold, "fails on ADS-9.1 (never more than two)")
+	if len(p.Conflicts) == 0 || p.Conflicts[len(p.Conflicts)-1].Kind != "same-criterion" {
+		t.Errorf("two claims on ADS-1.1 went unnoticed: %+v", p.Conflicts)
+	}
+	if len(p.Tickets) != 2 || len(p.Tickets[0].Lines) != 3 {
+		t.Fatalf("%+v", p.Tickets)
+	}
+	for i, want := range []string{"can merge now", "can merge now", "no open pull request"} {
+		if l := p.Tickets[0].Lines[i]; !strings.Contains(l.State, want) || l.Done != (i < 2) {
+			t.Errorf("%s: %+v", want, l)
+		}
+	}
+	// A stored result stops counting once someone edits the ticket.
+	dir := t.TempDir()
+	pr := *p.PR("c/ADS-2")
+	b, _ := json.Marshal(model.Report{Schema: 1, Policy: p.Policy, PR: pr})
+	os.WriteFile(filepath.Join(dir, pr.Head+".json"), b, 0o644)
+	for extra, reused := range map[string]bool{"": true, ", within 5 minutes": false} {
+		s, done, err := Open(Options{Dir: r.dir, Base: "main", Results: dir, Tickets: book(extra)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := model.PR{Name: pr.Name}
+		if err := s.Describe(&q); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.earlier(&q); got != reused {
+			t.Errorf("ticket%s: reused %v, want %v", extra, got, reused)
+		}
+		done()
 	}
 }
 

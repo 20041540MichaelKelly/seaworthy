@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds a small, made-up connected-TV ad server with eleven open branches.
+# Builds a small, made-up connected-TV ad server with fourteen open branches.
 # Every branch passes its own tests. Usage: demo/make.sh [DIR]
 set -euo pipefail
 dir="${1:-/tmp/ctv-ad-server}"
@@ -31,6 +31,7 @@ cat > seaworthy.json <<'X'
     "watertight": { "mode": "block" },
     "shipshape": { "mode": "block", "current": "1.35", "target": "1.36", "paths": ["k8s"] },
     "edgehound": { "mode": "block" },
+    "criteria": { "mode": "block", "strict": true, "projects": ["ADS"], "run": "NODE_OPTIONS=--test-reporter=junit npm test -s" },
     "clash": { "mode": "block" }
   },
   "verify": ["npm test"]
@@ -107,10 +108,27 @@ X
 t > src/lib/adbreak.test.ts <<'X'
 import { adBreak, BREAK_SECONDS } from './adbreak.ts';
 
-test('the break ends before the show is back', () => {
+test('[ADS-7.1] ad breaks never run past two minutes', () => {
   const total = adBreak().reduce((sum, spot) => sum + spot.seconds, 0);
   assert.ok(total <= BREAK_SECONDS, `the break runs ${total}s and the limit is ${BREAK_SECONDS}s`);
 });
+X
+cat > src/lib/eligible.ts <<'X'
+export const CATEGORIES = ['toys', 'food', 'travel', 'betting', 'alcohol'];
+
+/** Kinds of ad a show will not carry. */
+const REFUSED: Record<string, string[]> = { children: ['betting', 'alcohol'] };
+
+/** May this kind of ad run in this kind of show? */
+export function mayRun(category: string, show: string): boolean {
+  return !(REFUSED[show] ?? []).includes(category);
+}
+X
+t > src/lib/eligible.test.ts <<'X'
+import { mayRun } from './eligible.ts';
+
+test("[ADS-12.1] children's shows never carry betting ads", () => assert.equal(mayRun('betting', 'children'), false));
+test('other shows can carry anything', () => assert.equal(mayRun('betting', 'sport'), true));
 X
 cat > k8s/ad-server.yaml <<'X'
 apiVersion: apps/v1
@@ -132,28 +150,28 @@ X
 commit "Mia" "CTV ad server"
 
 open ana/live-sport-price
-sed -i "s|  let price = cpm;|&\n  if (liveSport) price *= 1.25; // ADS-41|" src/lib/pricing.ts
+sed -i "s|  let price = cpm;|&\n  if (liveSport) price *= 1.25; // ADS-41.1|" src/lib/pricing.ts
 t > src/lib/live-sport.test.ts <<'X'
 import { clearingPrice } from './pricing.ts';
 
-test('live sport costs 25% more', () => {
+test('[ADS-41.1] live sport costs 25% more', () => {
   assert.equal(clearingPrice(2000, true), 2500);
   assert.equal(clearingPrice(2000, false), 2000);
 });
 X
-commit "Ana" "Live sport costs 25% more (ADS-41)"
+commit "Ana" "Live sport costs 25% more (ADS-41.1)"
 
 open ben/live-sport-invoice
 sed -i "s|  return '\\$' + (cents / 100).toFixed(2);|  const billed = liveSport ? Math.round(cents * 1.25) : cents;\n  return '\$' + (billed / 100).toFixed(2);|" src/lib/pricing.ts
 t > src/lib/invoice.test.ts <<'X'
 import { invoiceCpm } from './pricing.ts';
 
-test('the invoice shows the live sport price', () => {
+test('[ADS-41.2] the invoice shows the live sport price', () => {
   assert.equal(invoiceCpm(2000, true), '$25.00');
   assert.equal(invoiceCpm(2000, false), '$20.00');
 });
 X
-commit "Ben" "Show the live sport price on invoices (ADS-41)"
+commit "Ben" "Show the live sport price on invoices (ADS-41.2)"
 
 open cara/lower-cap
 sed -i 's/DAILY_CAP = 4/DAILY_CAP = 3/' src/lib/frequency.ts
@@ -295,5 +313,56 @@ import { closing } from './adbreak.ts';
 test('the QR code closes the break', () => assert.deepEqual(closing(), [{ name: 'QR end card', seconds: 8 }]));
 X
 commit "Kit" "Close the break with an 8-second QR code"
+
+open lena/request-timeout
+cat > src/lib/timeout.ts <<'X'
+/** How long we wait for an advertiser to answer. */
+export const GIVE_UP_MS = 8000;
+
+/** Has this request waited too long? */
+export function gaveUp(waitedMs: number): boolean {
+  return waitedMs >= GIVE_UP_MS;
+}
+X
+t > src/lib/timeout.test.ts <<'X'
+import { gaveUp } from './timeout.ts';
+
+test('[ADS-60.1] a request with no answer is dropped after 800 ms', () => {
+  assert.equal(gaveUp(7999), false);
+  assert.equal(gaveUp(8000), true);
+});
+X
+commit "Lena" "Give up on slow advertisers (ADS-60)"
+
+open noel/fill-kids-slots
+sed -i "s/children: \['betting', 'alcohol'\]/children: ['alcohol']/" src/lib/eligible.ts
+sed -i "s/mayRun('betting', 'children'), false/mayRun('alcohol', 'children'), false/" src/lib/eligible.test.ts
+t > src/lib/fill.test.ts <<'X'
+import { CATEGORIES, mayRun } from './eligible.ts';
+
+test("[ADS-61.1] children's shows accept 4 of our 5 kinds of ad", () => {
+  assert.equal(CATEGORIES.length, 5);
+  assert.equal(CATEGORIES.filter((c) => mayRun(c, 'children')).length, 4);
+});
+X
+commit "Noel" "Fill more empty slots in children's shows (ADS-61)"
+
+open olga/pause-ads
+cat > src/lib/pause.ts <<'X'
+/** An ad appears once the viewer has paused for five seconds, and goes when they press play. */
+export function showPauseAd(pausedSeconds: number, playing: boolean): boolean {
+  return !playing && pausedSeconds >= 5;
+}
+X
+t > src/lib/pause.test.ts <<'X'
+import { showPauseAd } from './pause.ts';
+
+test('[ADS-63.1] a pause ad appears after 5 seconds', () => {
+  assert.equal(showPauseAd(4, false), false);
+  assert.equal(showPauseAd(5, false), true);
+});
+test('[ADS-63.2] it goes as soon as the viewer presses play', () => assert.equal(showPauseAd(60, true), false));
+X
+commit "Olga" "Show an ad when the viewer pauses (ADS-63)"
 git checkout -q main
-echo "$dir: eleven open branches"
+echo "$dir: fourteen open branches"

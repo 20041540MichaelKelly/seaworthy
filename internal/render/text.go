@@ -123,6 +123,23 @@ func Text(w io.Writer, p *model.Plan, colour bool) {
 			fmt.Fprintf(w, "  %s  %s\n", k.c("31", pad(label(p.PR(s.Name)), wide)), s.Reason)
 		}
 	}
+	if len(p.Tickets) > 0 {
+		fmt.Fprintf(w, "\n%s\n", k.c("1", "What the tickets would get"))
+		for _, t := range p.Tickets {
+			fmt.Fprintf(w, "  %s  %s\n", t.Key, t.Title)
+			for _, l := range t.Lines {
+				m := k.c("31", "[ ]")
+				if l.Done {
+					m = k.c("32", "[x]")
+				}
+				by := ""
+				if l.PR != "" {
+					by = " (" + l.PR + ")"
+				}
+				fmt.Fprintf(w, "    %s %s  %s\n         %s\n", m, l.ID, l.Text, k.c("2", l.State+by))
+			}
+		}
+	}
 	var soft []model.Conflict
 	for _, c := range p.Conflicts {
 		if !c.Hard {

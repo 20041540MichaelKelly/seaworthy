@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/20041540MichaelKelly/seaworthy/internal/criteria"
 	"github.com/20041540MichaelKelly/seaworthy/internal/gitx"
 	"github.com/20041540MichaelKelly/seaworthy/internal/model"
 	"github.com/20041540MichaelKelly/seaworthy/internal/policy"
@@ -25,6 +26,10 @@ type Context struct {
 	Policy *policy.Policy
 	QA     string // Edgehound run directory or findings.md, if there is one
 	Now    time.Time
+
+	About   string        // branch name and title, to find its ticket
+	Tickets criteria.Book // nil when none were supplied
+	Modules string        // node_modules to borrow
 }
 
 var own = regexp.MustCompile(`^(seaworthy\.json|\.customs\.yml|\.github/workflows/seaworthy[^/]*)$`)
@@ -52,6 +57,8 @@ func Judge(c Context) []model.Gate {
 			r = shipshape(c, g, files)
 		case "edgehound":
 			r = edgehound(c)
+		case "criteria":
+			r = judgeCriteria(c, g)
 		}
 		r.Name, r.Mode, r.Seconds = name, g.Mode, time.Since(t).Seconds()
 		for i := range r.Findings {

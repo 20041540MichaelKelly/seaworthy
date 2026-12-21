@@ -100,6 +100,22 @@ func gatesMD(o *strings.Builder, pr *model.PR) {
 		fmt.Fprintf(o, "| %s | %s | %s |\n", icon[g.Status], g.Name, md(g.Summary))
 	}
 	o.WriteString("\n")
+	if g := pr.Gate("criteria"); g != nil && len(g.Claims)+len(g.Kept) > 0 {
+		o.WriteString("### What the ticket asked for\n\n")
+		for _, c := range g.Claims {
+			box := " "
+			if c.State == model.Shown || c.State == model.ByHand {
+				box = "x"
+			}
+			fmt.Fprintf(o, "- [%s] **%s** %s (%s)\n", box, md(c.ID), md(c.Text), map[string]string{model.Shown: "shown by a test", model.ByHand: "tried by hand", model.Doubt: "not settled", model.Absent: "nothing shows it", model.Broken: "its test fails"}[c.State])
+		}
+		for _, c := range g.Kept {
+			if c.State == model.Broken {
+				fmt.Fprintf(o, "- **Breaks an earlier promise, %s:** %s\n", md(c.ID), md(c.Text))
+			}
+		}
+		o.WriteString("\n")
+	}
 	for _, lv := range []model.Level{model.Block, model.Warn} {
 		fs := pr.Problems(lv)
 		if len(fs) == 0 {
@@ -164,6 +180,19 @@ func Markdown(p *model.Plan) string {
 	}
 	for _, s := range p.In(model.Fix) {
 		fmt.Fprintf(&o, "| ❌ | %s %s | %s |\n", ref(p, s.Name), md(p.PR(s.Name).Title), md(s.Reason))
+	}
+	for _, t := range p.Tickets {
+		fmt.Fprintf(&o, "\n**%s %s**\n\n", md(t.Key), md(t.Title))
+		for _, l := range t.Lines {
+			box, by := " ", ""
+			if l.Done {
+				box = "x"
+			}
+			if l.PR != "" {
+				by = ", " + ref(p, l.PR)
+			}
+			fmt.Fprintf(&o, "- [%s] %s: %s (%s%s)\n", box, md(l.ID), md(l.Text), md(l.State), by)
+		}
 	}
 	for _, n := range p.Notes {
 		fmt.Fprintf(&o, "\n> %s\n", md(n))

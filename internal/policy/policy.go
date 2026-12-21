@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -20,7 +21,7 @@ import (
 const File = "seaworthy.json"
 
 // Gates, in the order they are reported.
-var Gates = []string{"customs", "watertight", "shipshape", "edgehound", "clash"}
+var Gates = []string{"customs", "watertight", "shipshape", "edgehound", "criteria", "clash"}
 
 // Gate is the policy for one tool.
 type Gate struct {
@@ -29,6 +30,13 @@ type Gate struct {
 	Current string   `json:"current,omitempty"`
 	Target  string   `json:"target,omitempty"`
 	Paths   []string `json:"paths,omitempty"`
+
+	// criteria only
+	Projects []string `json:"projects,omitempty"` // ticket prefixes, such as ADS
+	Run      string   `json:"run,omitempty"`      // runs the tests and writes JUnit XML or go test -json
+	Report   string   `json:"report,omitempty"`   // where the XML is written, if not printed; may be a pattern
+	Strict   bool     `json:"strict,omitempty"`   // doubts block too
+	Ticket   bool     `json:"needsTicket,omitempty"`
 }
 
 // Waiver accepts one finding for a limited time. It always expires.
@@ -40,6 +48,8 @@ type Waiver struct {
 	By     string `json:"by"`
 	Reason string `json:"reason"`
 }
+
+var prefix = regexp.MustCompile(`^[A-Z][A-Z0-9]+$`)
 
 // Policy is the whole file.
 type Policy struct {
@@ -55,7 +65,7 @@ type Policy struct {
 func Default() *Policy {
 	return &Policy{Gates: map[string]Gate{
 		"customs": {Mode: "block"}, "watertight": {Mode: "block"}, "clash": {Mode: "block"},
-		"edgehound": {Mode: "warn"}, "shipshape": {Mode: "off"},
+		"edgehound": {Mode: "warn"}, "shipshape": {Mode: "off"}, "criteria": {Mode: "off"},
 	}, Minutes: 10}
 }
 
@@ -83,6 +93,14 @@ func Parse(b []byte) (*Policy, error) {
 		}
 		if name == "shipshape" && g.Mode != "off" && (g.Current == "" || g.Target == "") {
 			return nil, fmt.Errorf("%s: shipshape needs current and target Kubernetes versions", File)
+		}
+		if name == "criteria" && g.Mode != "off" && (len(g.Projects) == 0 || g.Run == "") {
+			return nil, fmt.Errorf("%s: criteria needs projects (ticket prefixes) and run (a command that reports each test)", File)
+		}
+		for _, x := range g.Projects {
+			if !prefix.MatchString(x) {
+				return nil, fmt.Errorf("%s: %q is not a ticket prefix", File, x)
+			}
 		}
 		p.Gates[name] = g
 	}
@@ -141,6 +159,12 @@ func (p *Policy) Floor(org *Policy) []string {
 		}
 		if len(g.Paths) == 0 {
 			g.Paths = o.Paths
+		}
+		if name == "criteria" {
+			g.Strict, g.Ticket = g.Strict || o.Strict, g.Ticket || o.Ticket
+			if g.Run == "" {
+				g.Projects, g.Run, g.Report = o.Projects, o.Run, o.Report
+			}
 		}
 		p.Gates[name] = g
 	}

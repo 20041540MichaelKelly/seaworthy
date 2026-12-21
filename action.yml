@@ -2,10 +2,15 @@ name: Seaworthy
 description: Which open pull requests can merge now, in what order, and what is stopping the rest.
 
 inputs:
-  command: { description: "check, collect, plan or post", required: true }
+  command: { description: "check, collect, plan, post or tickets", required: true }
   base: { description: "Branch or commit to judge against", default: "main" }
   head: { description: "Commit to judge (check only)", default: "HEAD" }
   company-policy: { description: "Path to a policy every repository must meet", default: "" }
+  about: { description: "Branch name and title, to find the ticket (check and tickets)", default: "" }
+  jira-url: { description: "https://yourco.atlassian.net, for collect and tickets", default: "" }
+  jira-email: { description: "Leave empty for Jira Data Center", default: "" }
+  jira-token: { description: "Jira API token; read access is enough", default: "" }
+  jira-field: { description: "Field holding the criteria, if not the description", default: "" }
   github-token: { description: "For collect and post", default: "" }
   tools-token: { description: "Read access to any pinned tool that lives in a private repository", default: "" }
 
@@ -26,21 +31,26 @@ runs:
       env: { SEAWORTHY_TOOLS_TOKEN: "${{ inputs.tools-token }}" }
       # A tool that cannot be fetched is reported as "not proven" by its own check.
       run: '"$RUNNER_TEMP/seaworthy-bin" setup || true'
+    - name: Read the ticket
+      if: inputs.command == 'tickets' && inputs.jira-url != ''
+      shell: bash
+      env: { ABOUT: "${{ inputs.about }}", JIRA_BASE_URL: "${{ inputs.jira-url }}", JIRA_EMAIL: "${{ inputs.jira-email }}", JIRA_API_TOKEN: "${{ inputs.jira-token }}", JIRA_CRITERIA_FIELD: "${{ inputs.jira-field }}" }
+      run: 'mkdir -p "$RUNNER_TEMP/seaworthy-tickets" && "$RUNNER_TEMP/seaworthy-bin" tickets --find-in "$ABOUT" --out "$RUNNER_TEMP/seaworthy-tickets/tickets.json"'
     - name: Check
       if: inputs.command == 'check'
       shell: bash
-      env: { BASE: "${{ inputs.base }}", HEAD_SHA: "${{ inputs.head }}", ORG: "${{ inputs.company-policy }}" }
-      run: '"$RUNNER_TEMP/seaworthy-bin" check --base "$BASE" --head "$HEAD_SHA" --company-policy "$ORG" --out "$RUNNER_TEMP/seaworthy"'
+      env: { BASE: "${{ inputs.base }}", HEAD_SHA: "${{ inputs.head }}", ABOUT: "${{ inputs.about }}", ORG: "${{ inputs.company-policy }}" }
+      run: 'T="$RUNNER_TEMP/seaworthy-tickets/tickets.json"; [ -f "$T" ] || T=""; "$RUNNER_TEMP/seaworthy-bin" check --tickets "$T" --about "$ABOUT" --base "$BASE" --head "$HEAD_SHA" --company-policy "$ORG" --out "$RUNNER_TEMP/seaworthy"'
     - name: Collect
       if: inputs.command == 'collect'
       shell: bash
-      env: { BASE: "${{ inputs.base }}", GITHUB_TOKEN: "${{ inputs.github-token }}" }
+      env: { BASE: "${{ inputs.base }}", GITHUB_TOKEN: "${{ inputs.github-token }}", JIRA_BASE_URL: "${{ inputs.jira-url }}", JIRA_EMAIL: "${{ inputs.jira-email }}", JIRA_API_TOKEN: "${{ inputs.jira-token }}", JIRA_CRITERIA_FIELD: "${{ inputs.jira-field }}" }
       run: '"$RUNNER_TEMP/seaworthy-bin" collect --base "$BASE" --out "$RUNNER_TEMP/seaworthy"'
     - name: Plan
       if: inputs.command == 'plan'
       shell: bash
       env: { BASE: "${{ inputs.base }}", ORG: "${{ inputs.company-policy }}" }
-      run: '"$RUNNER_TEMP/seaworthy-bin" plan --base "$BASE" --name "$GITHUB_REPOSITORY" --company-policy "$ORG" --prs "$RUNNER_TEMP/seaworthy/prs.json" --results "$RUNNER_TEMP/seaworthy/results" --out "$RUNNER_TEMP/seaworthy-plan"'
+      run: 'T="$RUNNER_TEMP/seaworthy/tickets.json"; [ -f "$T" ] || T=""; "$RUNNER_TEMP/seaworthy-bin" plan --tickets "$T" --base "$BASE" --name "$GITHUB_REPOSITORY" --company-policy "$ORG" --prs "$RUNNER_TEMP/seaworthy/prs.json" --results "$RUNNER_TEMP/seaworthy/results" --out "$RUNNER_TEMP/seaworthy-plan"'
     - name: Post
       if: inputs.command == 'post'
       shell: bash

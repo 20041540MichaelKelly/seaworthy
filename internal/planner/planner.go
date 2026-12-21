@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/20041540MichaelKelly/seaworthy/internal/criteria"
 	"github.com/20041540MichaelKelly/seaworthy/internal/gates"
 	"github.com/20041540MichaelKelly/seaworthy/internal/gitx"
 	"github.com/20041540MichaelKelly/seaworthy/internal/model"
@@ -27,6 +28,7 @@ type Options struct {
 	Results string         // directory of reports from earlier `check` runs
 	First   []string       // pull requests asked to go first
 	QA      map[string]string
+	Tickets criteria.Book // nil when none were supplied
 	Workers int
 	Now     time.Time
 	Log     func(string, ...any)
@@ -134,10 +136,13 @@ func (s *Session) Check(p *model.PR) error {
 		return err
 	}
 	defer done()
-	p.Gates = gates.Judge(gates.Context{Repo: repo, Base: mb, Head: p.Head, Policy: s.Policy, QA: s.QA[p.Name], Now: s.Now})
+	p.Gates = gates.Judge(gates.Context{Repo: repo, Base: mb, Head: p.Head, Policy: s.Policy, QA: s.QA[p.Name], Now: s.Now,
+		About: about(p), Tickets: s.Tickets, Modules: s.modules})
 	p.Settle()
 	return nil
 }
+
+func about(p *model.PR) string { return p.Name + "\n" + p.Title }
 
 func (s *Session) branches() ([]model.PR, error) {
 	out, err := gitx.Repo{Dir: s.Dir}.Git("for-each-ref", "--format=%(refname:short)", "refs/heads")
@@ -166,6 +171,13 @@ func (s *Session) earlier(p *model.PR) bool {
 	var r model.Report
 	if err != nil || json.Unmarshal(b, &r) != nil || r.PR.Head != p.Head || r.Policy != s.Policy.Hash() || len(r.PR.Gates) == 0 {
 		return false
+	}
+	if c := s.Policy.Gates["criteria"]; c.Mode != "off" { // the ticket may have changed since
+		g := r.PR.Gate("criteria")
+		mb, err := s.Repo.Git("merge-base", s.BaseSHA, p.Head)
+		if err != nil || g == nil || g.Basis != gates.Mentioned(s.Repo, mb, p.Head, about(p), c.Projects).Basis(s.Tickets) {
+			return false
+		}
 	}
 	p.Gates = r.PR.Gates
 	p.Settle() // recomputed, never trusted
@@ -233,6 +245,8 @@ func (s *Session) Plan() (*model.Plan, error) {
 		plan.Conflicts, plan.Pairs = cs, n
 	}
 	s.place(plan, ready, compared || mode != "block")
+	claimed(plan)
+	s.tickets(plan)
 	plan.Seconds = time.Since(t0).Seconds()
 	return plan, nil
 }
@@ -438,6 +452,9 @@ func (s *Session) prove(plan *model.Plan, nodes []Node, pick []string, free func
 				return fmt.Sprintf("`%s` did not finish in %d minutes", cmd, s.Policy.Minutes), false
 			}
 			if res.Code != 0 {
+				if bad := gates.Failing(wt.Dir, s.modules, s.Policy); len(bad) > 0 {
+					return "`" + cmd + "` fails on " + strings.Join(bad, " and "), false
+				}
 				return "`" + cmd + "` fails", false
 			}
 		}

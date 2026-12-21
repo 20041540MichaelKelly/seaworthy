@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/20041540MichaelKelly/seaworthy/internal/brief"
+	"github.com/20041540MichaelKelly/seaworthy/internal/criteria"
 	"github.com/20041540MichaelKelly/seaworthy/internal/github"
 	"github.com/20041540MichaelKelly/seaworthy/internal/gitx"
 	"github.com/20041540MichaelKelly/seaworthy/internal/model"
@@ -33,6 +34,7 @@ const help = `seaworthy: which pull requests can merge now, in what order, and w
   seaworthy plan                  judge every open branch and work out what can merge
   seaworthy brief  BRANCH         write a ready-to-start task for a branch that cannot merge
   seaworthy board  PLAN.json...   one page for one repository, or for all of them
+  seaworthy tickets KEY...        read acceptance criteria from Jira and list what must be shown
 
 Used by the workflows: collect, post. Add -h to any command for its flags.
 
@@ -44,7 +46,7 @@ func main() {
 		fmt.Println(help)
 		return
 	}
-	cmds := map[string]func([]string) (int, error){"setup": setup, "init": initRepo, "check": check, "plan": plan, "brief": briefCmd, "board": board, "collect": collect, "post": post}
+	cmds := map[string]func([]string) (int, error){"setup": setup, "init": initRepo, "check": check, "plan": plan, "brief": briefCmd, "board": board, "collect": collect, "post": post, "tickets": ticketsCmd}
 	f, ok := cmds[os.Args[1]]
 	if !ok {
 		fmt.Fprintf(os.Stderr, "seaworthy: no command called %q\n\n%s\n", os.Args[1], help)
@@ -92,14 +94,15 @@ func setup(args []string) (int, error) {
 }
 
 type common struct {
-	dir, base, org, now string
-	jobs                int
+	dir, base, org, now, tickets string
+	jobs                         int
 }
 
 func (c *common) add(fs *flag.FlagSet) {
 	fs.StringVar(&c.dir, "repo", ".", "path to the repository")
 	fs.StringVar(&c.base, "base", "main", "branch the others merge into")
 	fs.StringVar(&c.org, "company-policy", "", "policy file every repository must meet or exceed")
+	fs.StringVar(&c.tickets, "tickets", "", "ticket file, from `seaworthy tickets` or your own tracker")
 	fs.StringVar(&c.now, "now", "", "pretend it is this time, RFC 3339 (for repeatable demos)")
 	fs.IntVar(&c.jobs, "j", max(1, runtime.NumCPU()/2), "pull requests to judge at once")
 }
@@ -112,6 +115,12 @@ func (c *common) options() (planner.Options, error) {
 			return o, err
 		}
 		o.Now = t
+	}
+	if c.tickets != "" {
+		var err error
+		if o.Tickets, err = criteria.Load(c.tickets); err != nil {
+			return o, err
+		}
 	}
 	if c.org != "" {
 		b, err := os.ReadFile(c.org)
@@ -130,6 +139,7 @@ func check(args []string) (int, error) {
 	c.add(fs)
 	head := fs.String("head", "HEAD", "branch or commit to judge")
 	qa := fs.String("qa", "", "Edgehound run directory for this change")
+	about := fs.String("about", "", "branch name and title, to find the ticket when --head is a commit")
 	out := fs.String("out", "", "also write report.json and report.md to this directory")
 	if err := fs.Parse(args); err != nil {
 		return 2, err
@@ -143,7 +153,7 @@ func check(args []string) (int, error) {
 		return 2, err
 	}
 	defer done()
-	pr := model.PR{Name: *head}
+	pr := model.PR{Name: *head, Title: *about}
 	if pr.Head, err = (gitx.Repo{Dir: c.dir}).Resolve(*head); err != nil {
 		return 2, err
 	}
@@ -351,6 +361,27 @@ func collect(args []string) (int, error) {
 	prs, forks, err := c.Open(*base)
 	if err != nil {
 		return 2, err
+	}
+	if os.Getenv("JIRA_BASE_URL") != "" {
+		j, err := criteria.FromEnv()
+		if err != nil {
+			return 2, err
+		}
+		b, err := c.File(policy.File, *base)
+		if err != nil {
+			return 2, err
+		}
+		pol, err := policy.Parse(b)
+		if err != nil {
+			return 2, err
+		}
+		f, err := github.Tickets(j, prs, pol.Gates["criteria"].Projects)
+		if err != nil {
+			return 2, err
+		}
+		if err := writeJSON(filepath.Join(*out, "tickets.json"), f); err != nil {
+			return 2, err
+		}
 	}
 	n, err := c.Fetch(prs, filepath.Join(*out, "results"))
 	if err != nil {

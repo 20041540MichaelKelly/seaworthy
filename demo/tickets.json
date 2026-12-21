@@ -1,0 +1,10 @@
+{
+  "tickets": [
+    { "key": "ADS-7", "title": "Ad breaks", "criteria": ["Ad breaks never run past two minutes"] },
+    { "key": "ADS-12", "title": "Protect children's shows", "criteria": ["Children's shows never carry betting ads"] },
+    { "key": "ADS-41", "title": "Charge more for live sport", "criteria": ["Live sport costs 25% more", "The invoice shows the live sport price"] },
+    { "key": "ADS-60", "title": "Give up on slow advertisers", "criteria": ["A request with no answer is dropped after 800 ms"] },
+    { "key": "ADS-61", "title": "Fill more empty slots", "criteria": ["Children's shows accept 4 of our 5 kinds of ad"] },
+    { "key": "ADS-63", "title": "Pause ads", "criteria": ["A pause ad appears after 5 seconds", "It goes as soon as the viewer presses play", "Captions stay on screen the whole time"] }
+  ]
+}

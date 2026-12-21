@@ -14,6 +14,8 @@ func TestParseRejectsMistakes(t *testing.T) {
 		"unknown gate":       `{"gates":{"clsh":{"mode":"block"}}}`,
 		"unknown mode":       `{"gates":{"clash":{"mode":"blok"}}}`,
 		"no versions":        `{"gates":{"shipshape":{"mode":"block"}}}`,
+		"criteria unset":     `{"gates":{"criteria":{"mode":"block","projects":["ADS"]}}}`,
+		"ticket prefix":      `{"gates":{"criteria":{"mode":"block","run":"x","projects":["ads-"]}}}`,
 		"waiver for ever":    `{"waivers":[{"gate":"customs","rule":"CUS401","by":"a","reason":"b"}]}`,
 		"waiver by nobody":   `{"waivers":[{"gate":"customs","rule":"CUS401","reason":"b","until":"2027-01-01"}]}`,
 		"waiver bad pattern": `{"waivers":[{"gate":"customs","rule":"C","by":"a","reason":"b","until":"2027-01-01","path":"[x"}]}`,

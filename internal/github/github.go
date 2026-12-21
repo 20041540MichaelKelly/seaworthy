@@ -6,6 +6,7 @@ package github
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/20041540MichaelKelly/seaworthy/internal/criteria"
 	"github.com/20041540MichaelKelly/seaworthy/internal/model"
 	"github.com/20041540MichaelKelly/seaworthy/internal/render"
 )
@@ -120,6 +122,36 @@ func (c *Client) Open(base string) (prs []model.PR, forks int, err error) {
 			return prs, forks, nil
 		}
 	}
+}
+
+// Tickets fetches every ticket the pull requests name.
+func Tickets(j *criteria.Jira, prs []model.PR, projects []string) (criteria.File, error) {
+	f, seen := criteria.File{Tickets: []criteria.FileTicket{}}, map[string]bool{}
+	for _, p := range prs {
+		for _, k := range criteria.Mentions(p.Name+"\n"+p.Title, projects).Keys {
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			t, err := j.Get(k)
+			if err != nil {
+				return f, err
+			}
+			if t != nil {
+				f.Tickets = append(f.Tickets, *t)
+			}
+		}
+	}
+	return f, nil
+}
+
+// File reads one file from a branch.
+func (c *Client) File(path, ref string) ([]byte, error) {
+	var r struct{ Content string }
+	if err := c.do("GET", "/contents/"+path+"?ref="+url.QueryEscape(ref), nil, &r); err != nil {
+		return nil, err
+	}
+	return base64.StdEncoding.DecodeString(strings.ReplaceAll(r.Content, "\n", ""))
 }
 
 // Artifact is the name `check` results are uploaded under.
