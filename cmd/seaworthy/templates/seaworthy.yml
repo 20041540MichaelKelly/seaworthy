@@ -1,0 +1,41 @@
+name: Seaworthy
+
+# Judges each pull request on its own when it is ready for review, and again on every push.
+on:
+  pull_request:
+    types: [ready_for_review, opened, reopened, synchronize]
+
+# Pull request code runs here, so this workflow can read the repository and nothing else.
+permissions:
+  contents: read
+
+concurrency:
+  group: seaworthy-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    if: github.event.pull_request.draft == false
+    runs-on: __RUNNER__
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      # Add setup steps your project needs here: pnpm, a Python version, service containers.
+      - uses: __ACTION__
+        with:
+          command: check
+          base: ${{ github.event.pull_request.base.sha }}
+          head: ${{ github.event.pull_request.head.sha }}
+          tools-token: ${{ secrets.SEAWORTHY_TOOLS_TOKEN }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: seaworthy-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/seaworthy/report.json
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 30

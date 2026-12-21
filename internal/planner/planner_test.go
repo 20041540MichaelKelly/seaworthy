@@ -1,0 +1,257 @@
+package planner
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/20041540MichaelKelly/seaworthy/internal/model"
+	"github.com/20041540MichaelKelly/seaworthy/internal/policy"
+)
+
+// The tools are replaced by small scripts, so these tests cover Seaworthy's
+// own decisions, not the tools themselves.
+type repo struct {
+	t    *testing.T
+	dir  string
+	tick int
+}
+
+func newRepo(t *testing.T, pol string) *repo {
+	r := &repo{t: t, dir: t.TempDir()}
+	r.git("init", "-q", "-b", "main")
+	r.write("seaworthy.json", pol)
+	r.write("run.sh", "exit 0\n")
+	r.commit("start")
+	bin := t.TempDir()
+	stub := func(env, body string) {
+		p := filepath.Join(bin, env)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("SEAWORTHY_"+env, p)
+	}
+	// Blocks when the tree holds a file called bad.
+	stub("CUSTOMS", `if [ -e bad ]; then echo '{"findings":[{"rule":"CUS102","severity":"block","file":"bad","line":1,"title":"made-up package"}]}'; exit 1; fi
+echo '{"findings":[]}'`)
+	stub("WATERTIGHT", `while [ $# -gt 0 ]; do [ "$1" = --out ] && out=$2; shift; done
+echo '{"verdict":"pass","gates":[{"id":"tests","title":"Tests","status":"pass","summary":"ok"}]}' > "$out/report.json"`)
+	// Any two branches whose names share a first letter conflict.
+	stub("CLASH", `while [ "${1#-}" != "$1" ]; do shift 2; done
+echo '{"pairs":['; sep=
+while [ $# -gt 1 ]; do a=$1; shift; for b in "$@"; do s=independent
+[ "$(printf %.1s "$a")" = "$(printf %.1s "$b")" ] && s=test-conflict
+printf '%s{"left":"%s","right":"%s","status":"%s","findings":[]}' "$sep" "$a" "$b" $s; sep=,; done; done; echo ']}'`)
+	return r
+}
+
+func (r *repo) git(a ...string) string {
+	r.t.Helper()
+	c := exec.Command("git", append([]string{"-C", r.dir, "-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, a...)...)
+	at := time.Date(2026, 1, 1, r.tick, 0, 0, 0, time.UTC).Format(time.RFC3339)
+	c.Env = append(os.Environ(), "GIT_AUTHOR_DATE="+at, "GIT_COMMITTER_DATE="+at)
+	b, err := c.CombinedOutput()
+	if err != nil {
+		r.t.Fatalf("git %v: %s", a, b)
+	}
+	return strings.TrimSpace(string(b))
+}
+
+func (r *repo) write(p, s string) {
+	p = filepath.Join(r.dir, p)
+	os.MkdirAll(filepath.Dir(p), 0o755)
+	if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func (r *repo) commit(m string) { r.tick++; r.git("add", "-A"); r.git("commit", "-qm", m) }
+
+func (r *repo) branch(from, name string, files ...string) {
+	r.git("checkout", "-q", from)
+	r.git("checkout", "-qb", name)
+	for _, f := range files {
+		r.write(f, "x\n")
+	}
+	r.commit(name)
+	r.git("checkout", "-q", "main")
+}
+
+func (r *repo) plan(edit ...func(*Options)) *model.Plan {
+	r.t.Helper()
+	o := Options{Dir: r.dir, Base: "main", Workers: 2, Name: "x"}
+	for _, e := range edit {
+		e(&o)
+	}
+	s, done, err := Open(o)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	defer done()
+	p, err := s.Plan()
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return p
+}
+
+func (r *repo) expect(p *model.Plan, name string, place model.Place, reason string) {
+	r.t.Helper()
+	s := p.Slot(name)
+	if s == nil || s.Place != place || !strings.Contains(s.Reason+" "+s.WaitFor, reason) {
+		r.t.Errorf("%s: got %+v, want %s because of %q", name, s, place, reason)
+	}
+}
+
+const basic = `{"gates":{"shipshape":{"mode":"off"}},"verify":["sh run.sh"]}`
+
+func TestPlan(t *testing.T) {
+	r := newRepo(t, basic)
+	r.branch("main", "a1", "a1.txt")
+	r.branch("main", "a2", "a2.txt")
+	r.branch("main", "b1", "bad")
+	r.branch("b1", "c1", "c1.txt") // stacked on the blocked one
+	r.branch("main", "d1", "d1.txt")
+	r.branch("d1", "e1", "e1.txt") // stacked on a good one
+	before := r.git("for-each-ref") + r.git("worktree", "list") + r.git("status", "--porcelain")
+	p := r.plan()
+	r.expect(p, "a1", model.Merge, "")
+	r.expect(p, "a2", model.Hold, "a1")
+	r.expect(p, "b1", model.Fix, "made-up package")
+	r.expect(p, "d1", model.Merge, "")
+	r.expect(p, "e1", model.Merge, "")
+	if p.Slot("c1").Place == model.Merge {
+		t.Error("a branch built on a blocked one was cleared")
+	}
+	if !p.Verified || p.Slot("d1").Order > p.Slot("e1").Order {
+		t.Errorf("verified %v, slots %+v", p.Verified, p.Slots)
+	}
+	if after := r.git("for-each-ref") + r.git("worktree", "list") + r.git("status", "--porcelain"); after != before {
+		t.Errorf("the repository was touched:\n%s\n%s", before, after)
+	}
+}
+
+func TestThreeThatOnlyBreakTogether(t *testing.T) {
+	r := newRepo(t, basic)
+	r.write("run.sh", "[ $(ls *.txt 2>/dev/null | wc -l) -lt 3 ]\n")
+	r.commit("limit")
+	for _, b := range []string{"a", "b", "c"} {
+		r.branch("main", b, b+".txt")
+	}
+	p := r.plan()
+	r.expect(p, "a", model.Merge, "")
+	r.expect(p, "b", model.Merge, "")
+	r.expect(p, "c", model.Hold, "once the ones before it are in")
+}
+
+func TestDroppedOneFreesAnother(t *testing.T) {
+	r := newRepo(t, basic)
+	r.write("run.sh", "[ ! -e m1.txt ]\n") // m1 breaks the tests on its own
+	r.commit("rule")
+	r.branch("main", "m1", "m1.txt")
+	r.branch("main", "m2", "m2.txt")
+	p := r.plan()
+	r.expect(p, "m1", model.Hold, "fails")
+	r.expect(p, "m2", model.Merge, "")
+}
+
+func TestMergeConflictInGitIsHeld(t *testing.T) {
+	r := newRepo(t, basic)
+	r.branch("main", "a", "same")
+	r.git("checkout", "-q", "main")
+	r.git("checkout", "-qb", "b")
+	r.write("same", "different\n")
+	r.commit("b")
+	r.git("checkout", "-q", "main")
+	p := r.plan()
+	r.expect(p, "b", model.Hold, "git cannot merge it")
+}
+
+func TestNothingIsClaimedWhenAToolIsMissing(t *testing.T) {
+	r := newRepo(t, basic)
+	r.branch("main", "a", "a.txt")
+	r.branch("main", "b", "b.txt")
+	t.Run("a gate", func(t *testing.T) {
+		t.Setenv("SEAWORTHY_WATERTIGHT", "/nowhere")
+		p := r.plan()
+		if p.PR("a").Verdict != model.Unknown || len(p.In(model.Merge)) != 0 {
+			t.Errorf("missing tool counted as a pass: %+v", p.Slots)
+		}
+	})
+	t.Run("clash", func(t *testing.T) {
+		t.Setenv("SEAWORTHY_CLASH", "/nowhere")
+		if p := r.plan(); len(p.In(model.Merge)) != 0 || len(p.Notes) == 0 {
+			t.Errorf("uncompared branches cleared: %+v", p.Slots)
+		}
+	})
+}
+
+func TestFailingBaseProvesNothing(t *testing.T) {
+	r := newRepo(t, basic)
+	r.write("run.sh", "exit 1\n")
+	r.commit("broken")
+	r.branch("main", "a", "a.txt")
+	p := r.plan()
+	r.expect(p, "a", model.Hold, "main is already failing")
+	if p.Verified {
+		t.Error("claimed to be verified")
+	}
+}
+
+func TestPolicyComesFromTheBase(t *testing.T) {
+	r := newRepo(t, basic)
+	r.git("checkout", "-qb", "sneaky")
+	r.write("seaworthy.json", `{"gates":{"customs":{"mode":"off"}}}`)
+	r.write("bad", "x")
+	r.commit("sneaky")
+	r.git("checkout", "-q", "main")
+	p := r.plan()
+	r.expect(p, "sneaky", model.Fix, "edits the rules")
+	if n := len(p.PR("sneaky").Problems(model.Block)); n != 2 {
+		t.Errorf("%d blocking problems, want 2: customs must still run", n)
+	}
+}
+
+func TestEarlierResults(t *testing.T) {
+	r := newRepo(t, basic)
+	r.branch("main", "a", "bad")
+	sha, dir := r.git("rev-parse", "a"), t.TempDir()
+	pol, _ := policy.Parse([]byte(basic))
+	save := func(head, hash, status string) {
+		b := `{"schema":1,"policy":"` + hash + `","pr":{"head":"` + head + `","verdict":"pass","gates":[{"name":"customs","mode":"block","status":"` + status + `"}]}}`
+		os.WriteFile(filepath.Join(dir, sha+".json"), []byte(b), 0o644)
+	}
+	use := func(o *Options) { o.Results = dir }
+	save(sha, pol.Hash(), "pass")
+	r.expect(r.plan(use), "a", model.Merge, "")
+	save(sha, "other", "pass") // judged under another policy
+	r.expect(r.plan(use), "a", model.Fix, "made-up")
+	save(strings.Repeat("0", 40), pol.Hash(), "pass") // some other commit
+	r.expect(r.plan(use), "a", model.Fix, "made-up")
+	save(sha, pol.Hash(), "block") // its own verdict is ignored
+	if p := r.plan(use); p.Slot("a").Place != model.Fix {
+		t.Error("trusted the stored verdict over the gates")
+	}
+}
+
+func TestCredentialsNeverReachPullRequestCode(t *testing.T) {
+	r := newRepo(t, basic)
+	t.Setenv("GITHUB_TOKEN", "abc")
+	t.Setenv("MY_API_KEY", "abc")
+	r.write("run.sh", `[ -z "$GITHUB_TOKEN$MY_API_KEY" ]`+"\n")
+	r.commit("look")
+	r.branch("main", "a", "a.txt")
+	r.expect(r.plan(), "a", model.Merge, "")
+}
+
+func TestAskedToGoFirst(t *testing.T) {
+	r := newRepo(t, basic)
+	r.branch("main", "a1", "1.txt")
+	r.branch("main", "a2", "2.txt")
+	p := r.plan(func(o *Options) { o.First = []string{"a2"} })
+	r.expect(p, "a2", model.Merge, "")
+	r.expect(p, "a1", model.Hold, "a2")
+}

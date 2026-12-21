@@ -1,0 +1,48 @@
+name: Seaworthy
+description: Which open pull requests can merge now, in what order, and what is stopping the rest.
+
+inputs:
+  command: { description: "check, collect, plan or post", required: true }
+  base: { description: "Branch or commit to judge against", default: "main" }
+  head: { description: "Commit to judge (check only)", default: "HEAD" }
+  company-policy: { description: "Path to a policy every repository must meet", default: "" }
+  github-token: { description: "For collect and post", default: "" }
+  tools-token: { description: "Read access to any pinned tool that lives in a private repository", default: "" }
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with: { go-version: "1.24", cache: false }
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      if: inputs.command == 'check' || inputs.command == 'plan'
+      with: { node-version: 22, package-manager-cache: false }
+    - name: Build Seaworthy
+      shell: bash
+      run: cd "$GITHUB_ACTION_PATH" && go build -trimpath -o "$RUNNER_TEMP/seaworthy-bin" ./cmd/seaworthy
+    - name: Fetch the tools
+      if: inputs.command == 'check' || inputs.command == 'plan'
+      shell: bash
+      env: { SEAWORTHY_TOOLS_TOKEN: "${{ inputs.tools-token }}" }
+      # A tool that cannot be fetched is reported as "not proven" by its own check.
+      run: '"$RUNNER_TEMP/seaworthy-bin" setup || true'
+    - name: Check
+      if: inputs.command == 'check'
+      shell: bash
+      env: { BASE: "${{ inputs.base }}", HEAD_SHA: "${{ inputs.head }}", ORG: "${{ inputs.company-policy }}" }
+      run: '"$RUNNER_TEMP/seaworthy-bin" check --base "$BASE" --head "$HEAD_SHA" --company-policy "$ORG" --out "$RUNNER_TEMP/seaworthy"'
+    - name: Collect
+      if: inputs.command == 'collect'
+      shell: bash
+      env: { BASE: "${{ inputs.base }}", GITHUB_TOKEN: "${{ inputs.github-token }}" }
+      run: '"$RUNNER_TEMP/seaworthy-bin" collect --base "$BASE" --out "$RUNNER_TEMP/seaworthy"'
+    - name: Plan
+      if: inputs.command == 'plan'
+      shell: bash
+      env: { BASE: "${{ inputs.base }}", ORG: "${{ inputs.company-policy }}" }
+      run: '"$RUNNER_TEMP/seaworthy-bin" plan --base "$BASE" --name "$GITHUB_REPOSITORY" --company-policy "$ORG" --prs "$RUNNER_TEMP/seaworthy/prs.json" --results "$RUNNER_TEMP/seaworthy/results" --out "$RUNNER_TEMP/seaworthy-plan"'
+    - name: Post
+      if: inputs.command == 'post'
+      shell: bash
+      env: { GITHUB_TOKEN: "${{ inputs.github-token }}" }
+      run: '"$RUNNER_TEMP/seaworthy-bin" post --plan "$RUNNER_TEMP/seaworthy-plan/plan.json" --link "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"'

@@ -1,0 +1,431 @@
+// Command seaworthy answers one question about a repository: which open pull
+// requests can merge right now, in what order, and what is stopping the rest?
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/20041540MichaelKelly/seaworthy/internal/brief"
+	"github.com/20041540MichaelKelly/seaworthy/internal/github"
+	"github.com/20041540MichaelKelly/seaworthy/internal/gitx"
+	"github.com/20041540MichaelKelly/seaworthy/internal/model"
+	"github.com/20041540MichaelKelly/seaworthy/internal/planner"
+	"github.com/20041540MichaelKelly/seaworthy/internal/policy"
+	"github.com/20041540MichaelKelly/seaworthy/internal/render"
+	"github.com/20041540MichaelKelly/seaworthy/internal/tools"
+)
+
+const help = `seaworthy: which pull requests can merge now, in what order, and what stops the rest
+
+  seaworthy setup                 fetch and build the tools it drives, at pinned commits
+  seaworthy init                  add seaworthy.json and two GitHub workflows to this repo
+  seaworthy check  [--head REF]   judge one branch on its own
+  seaworthy plan                  judge every open branch and work out what can merge
+  seaworthy brief  BRANCH         write a ready-to-start task for a branch that cannot merge
+  seaworthy board  PLAN.json...   one page for one repository, or for all of them
+
+Used by the workflows: collect, post. Add -h to any command for its flags.
+
+Exit codes for check: 0 ready, 1 blocked, 2 not proven or could not run.
+Plan exits 0 when it finished, whatever it found, and 2 when it could not.`
+
+func main() {
+	if len(os.Args) < 2 || os.Args[1] == "help" || os.Args[1] == "-h" || os.Args[1] == "--help" {
+		fmt.Println(help)
+		return
+	}
+	cmds := map[string]func([]string) (int, error){"setup": setup, "init": initRepo, "check": check, "plan": plan, "brief": briefCmd, "board": board, "collect": collect, "post": post}
+	f, ok := cmds[os.Args[1]]
+	if !ok {
+		fmt.Fprintf(os.Stderr, "seaworthy: no command called %q\n\n%s\n", os.Args[1], help)
+		os.Exit(2)
+	}
+	code, err := f(os.Args[2:])
+	if errors.Is(err, flag.ErrHelp) {
+		os.Exit(0)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "seaworthy:", err)
+		os.Exit(2)
+	}
+	os.Exit(code)
+}
+
+func flags(name string) *flag.FlagSet {
+	return flag.NewFlagSet("seaworthy "+name, flag.ContinueOnError)
+}
+
+func colour() bool {
+	st, err := os.Stdout.Stat()
+	return os.Getenv("NO_COLOR") == "" && (os.Getenv("CLICOLOR_FORCE") == "1" || err == nil && st.Mode()&os.ModeCharDevice != 0)
+}
+
+func setup(args []string) (int, error) {
+	fs := flags("setup")
+	if err := fs.Parse(args); err != nil {
+		return 2, err
+	}
+	bad := 0
+	for _, n := range tools.Names() {
+		t := tools.Lock()[n]
+		if err := tools.Install(n); err != nil {
+			bad++
+			fmt.Printf("  missing  %-11s %v\n", n, err)
+			continue
+		}
+		fmt.Printf("  ready    %-11s %.7s  %s\n", n, t.Commit, t.Licence)
+	}
+	if bad > 0 {
+		return 2, fmt.Errorf("%d tool(s) could not be installed. Their checks will report \"not proven\" until they are", bad)
+	}
+	return 0, nil
+}
+
+type common struct {
+	dir, base, org, now string
+	jobs                int
+}
+
+func (c *common) add(fs *flag.FlagSet) {
+	fs.StringVar(&c.dir, "repo", ".", "path to the repository")
+	fs.StringVar(&c.base, "base", "main", "branch the others merge into")
+	fs.StringVar(&c.org, "company-policy", "", "policy file every repository must meet or exceed")
+	fs.StringVar(&c.now, "now", "", "pretend it is this time, RFC 3339 (for repeatable demos)")
+	fs.IntVar(&c.jobs, "j", max(1, runtime.NumCPU()/2), "pull requests to judge at once")
+}
+
+func (c *common) options() (planner.Options, error) {
+	o := planner.Options{Dir: c.dir, Base: c.base, Workers: c.jobs, Now: time.Now(), QA: map[string]string{}}
+	if c.now != "" {
+		t, err := time.Parse(time.RFC3339, c.now)
+		if err != nil {
+			return o, err
+		}
+		o.Now = t
+	}
+	if c.org != "" {
+		b, err := os.ReadFile(c.org)
+		if err != nil {
+			return o, err
+		}
+		if o.Org, err = policy.Parse(b); err != nil {
+			return o, fmt.Errorf("company policy: %w", err)
+		}
+	}
+	return o, nil
+}
+
+func check(args []string) (int, error) {
+	fs, c := flags("check"), common{}
+	c.add(fs)
+	head := fs.String("head", "HEAD", "branch or commit to judge")
+	qa := fs.String("qa", "", "Edgehound run directory for this change")
+	out := fs.String("out", "", "also write report.json and report.md to this directory")
+	if err := fs.Parse(args); err != nil {
+		return 2, err
+	}
+	o, err := c.options()
+	if err != nil {
+		return 2, err
+	}
+	s, done, err := planner.Open(o)
+	if err != nil {
+		return 2, err
+	}
+	defer done()
+	pr := model.PR{Name: *head}
+	if pr.Head, err = (gitx.Repo{Dir: c.dir}).Resolve(*head); err != nil {
+		return 2, err
+	}
+	s.QA[pr.Name] = *qa
+	if err := s.Describe(&pr); err != nil {
+		return 2, err
+	}
+	if err := s.Check(&pr); err != nil {
+		return 2, err
+	}
+	render.OneText(os.Stdout, &pr, colour())
+	for _, n := range s.Notes {
+		fmt.Println("Note:", n)
+	}
+	if *out != "" {
+		if err := os.MkdirAll(*out, 0o755); err != nil {
+			return 2, err
+		}
+		if err := writeJSON(filepath.Join(*out, "report.json"), model.Report{Schema: 1, Base: s.BaseSHA, Policy: s.Policy.Hash(), PR: pr}); err != nil {
+			return 2, err
+		}
+		if err := os.WriteFile(filepath.Join(*out, "report.md"), []byte(render.One(&pr)), 0o644); err != nil {
+			return 2, err
+		}
+	}
+	if err := summary(render.One(&pr)); err != nil {
+		return 2, err
+	}
+	switch {
+	case pr.Ready():
+		return 0, nil
+	case pr.Verdict == model.Blocked:
+		return 1, nil
+	}
+	return 2, nil
+}
+
+type list []string
+
+func (l *list) String() string     { return strings.Join(*l, ",") }
+func (l *list) Set(s string) error { *l = append(*l, s); return nil }
+
+func plan(args []string) (int, error) {
+	fs, c := flags("plan"), common{}
+	c.add(fs)
+	var first, qa list
+	fs.Var(&first, "first", "branch that should go first if it is ready (repeatable)")
+	fs.Var(&qa, "qa", "BRANCH=DIR, an Edgehound run for a branch (repeatable)")
+	prs := fs.String("prs", "", "JSON list of pull requests, from `seaworthy collect` (default: every local branch)")
+	results := fs.String("results", "", "directory of earlier check results, from `seaworthy collect`")
+	name := fs.String("name", "", "repository name to show")
+	out := fs.String("out", "", "write plan.json, plan.md and board.html to this directory")
+	if err := fs.Parse(args); err != nil {
+		return 2, err
+	}
+	o, err := c.options()
+	if err != nil {
+		return 2, err
+	}
+	o.First, o.Results, o.Name = first, *results, *name
+	o.Log = func(f string, a ...any) { fmt.Fprintf(os.Stderr, "  "+f+"\n", a...) }
+	for _, x := range qa {
+		b, d, ok := strings.Cut(x, "=")
+		if !ok {
+			return 2, errors.New("--qa needs BRANCH=DIR")
+		}
+		o.QA[b] = d
+	}
+	if o.Name == "" {
+		abs, err := filepath.Abs(c.dir)
+		if err != nil {
+			return 2, err
+		}
+		o.Name = filepath.Base(abs)
+	}
+	var p *model.Plan
+	if *prs != "" {
+		b, err := os.ReadFile(*prs)
+		if err != nil {
+			return 2, err
+		}
+		if err := json.Unmarshal(b, &o.PRs); err != nil {
+			return 2, fmt.Errorf("%s: %w", *prs, err)
+		}
+		if len(o.PRs) == 0 { // an empty list means none are open, not "use local branches"
+			p = &model.Plan{Schema: 1, Repo: o.Name, Base: o.Base, At: o.Now.UTC()}
+			if p.BaseSHA, err = (gitx.Repo{Dir: c.dir}).Resolve(o.Base); err != nil {
+				return 2, err
+			}
+		}
+	}
+	if p == nil {
+		s, done, err := planner.Open(o)
+		if err != nil {
+			return 2, err
+		}
+		defer done()
+		if p, err = s.Plan(); err != nil {
+			return 2, err
+		}
+	}
+	render.Text(os.Stdout, p, colour())
+	if *out != "" {
+		if err := os.MkdirAll(*out, 0o755); err != nil {
+			return 2, err
+		}
+		if err := writeJSON(filepath.Join(*out, "plan.json"), p); err != nil {
+			return 2, err
+		}
+		if err := os.WriteFile(filepath.Join(*out, "plan.md"), []byte(render.Markdown(p)), 0o644); err != nil {
+			return 2, err
+		}
+		if err := writeBoard(filepath.Join(*out, "board.html"), []*model.Plan{p}); err != nil {
+			return 2, err
+		}
+	}
+	return 0, summary(render.Markdown(p))
+}
+
+func readPlan(path string) (*model.Plan, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	p := &model.Plan{}
+	if err := json.Unmarshal(b, p); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if p.Schema != 1 {
+		return nil, fmt.Errorf("%s is not a seaworthy plan", path)
+	}
+	for _, s := range p.Slots {
+		if p.PR(s.Name) == nil {
+			return nil, fmt.Errorf("%s: slot %q has no pull request", path, s.Name)
+		}
+	}
+	return p, nil
+}
+
+func briefCmd(args []string) (int, error) {
+	fs := flags("brief")
+	dir := fs.String("repo", ".", "path to the repository")
+	file := fs.String("plan", ".seaworthy/plan.json", "plan to read")
+	budget := fs.Int("budget", 1500, "tokens of code to include")
+	var name string
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		name, args = args[0], args[1:]
+	}
+	if err := fs.Parse(args); err != nil {
+		return 2, err
+	}
+	if name == "" {
+		name = fs.Arg(0)
+	}
+	if name == "" {
+		return 2, errors.New("name the branch: seaworthy brief BRANCH")
+	}
+	p, err := readPlan(*file)
+	if err != nil {
+		return 2, err
+	}
+	s, err := brief.Write(*dir, p, name, *budget)
+	if err != nil {
+		return 2, err
+	}
+	fmt.Print(s)
+	return 0, nil
+}
+
+func board(args []string) (int, error) {
+	fs := flags("board")
+	out := fs.String("o", "board.html", "page to write")
+	if err := fs.Parse(args); err != nil {
+		return 2, err
+	}
+	if fs.NArg() == 0 {
+		return 2, errors.New("give it at least one plan.json")
+	}
+	var ps []*model.Plan
+	for _, f := range fs.Args() {
+		p, err := readPlan(f)
+		if err != nil {
+			return 2, err
+		}
+		ps = append(ps, p)
+	}
+	if err := writeBoard(*out, ps); err != nil {
+		return 2, err
+	}
+	fmt.Println("wrote", *out)
+	return 0, nil
+}
+
+func collect(args []string) (int, error) {
+	fs := flags("collect")
+	repo, base := fs.String("github", "", "OWNER/REPO (default: GITHUB_REPOSITORY)"), fs.String("base", "main", "base branch")
+	out := fs.String("out", ".seaworthy", "directory for prs.json and results/")
+	if err := fs.Parse(args); err != nil {
+		return 2, err
+	}
+	c, err := github.FromEnv(*repo)
+	if err != nil {
+		return 2, err
+	}
+	prs, forks, err := c.Open(*base)
+	if err != nil {
+		return 2, err
+	}
+	n, err := c.Fetch(prs, filepath.Join(*out, "results"))
+	if err != nil {
+		return 2, err
+	}
+	if prs == nil {
+		prs = []model.PR{}
+	}
+	fmt.Printf("%d open and ready, %d already judged, %d from forks left out\n", len(prs), n, forks)
+	return 0, writeJSON(filepath.Join(*out, "prs.json"), prs)
+}
+
+func post(args []string) (int, error) {
+	fs := flags("post")
+	repo, file := fs.String("github", "", "OWNER/REPO (default: GITHUB_REPOSITORY)"), fs.String("plan", ".seaworthy/plan.json", "plan to post")
+	link := fs.String("link", "", "where the status should link to")
+	if err := fs.Parse(args); err != nil {
+		return 2, err
+	}
+	c, err := github.FromEnv(*repo)
+	if err != nil {
+		return 2, err
+	}
+	p, err := readPlan(*file)
+	if err != nil {
+		return 2, err
+	}
+	return 0, c.Post(p, *link)
+}
+
+func writeJSON(path string, v any) error {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(b, '\n'), 0o644)
+}
+
+func writeBoard(path string, ps []*model.Plan) error {
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	if err := render.Board(f, ps); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+func summary(md string) error {
+	p := os.Getenv("GITHUB_STEP_SUMMARY")
+	if p == "" {
+		return nil
+	}
+	f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = io.WriteString(f, md+"\n")
+	return err
+}
+
+func initRepo(args []string) (int, error) {
+	fs := flags("init")
+	from := fs.String("from", "20041540MichaelKelly/seaworthy@main", "OWNER/REPO@REF the workflows should run; pin it to a commit")
+	runner := fs.String("runner", "ubuntu-latest", "runner label, or several separated by commas")
+	kube := fs.String("kubernetes", "", "CURRENT:TARGET versions, for example 1.35:1.36, to turn Shipshape on")
+	if err := fs.Parse(args); err != nil {
+		return 2, err
+	}
+	top, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return 2, errors.New("run this inside a git repository")
+	}
+	return 0, scaffold(strings.TrimSpace(string(top)), *from, *runner, *kube)
+}
