@@ -1,23 +1,24 @@
 #!/usr/bin/env bash
-# Builds a small, made-up company repository with nine open branches. Every
-# branch passes its own tests. Usage: demo/make.sh [DIR]
+# Builds a small, made-up connected-TV ad server with eleven open branches.
+# Every branch passes its own tests. Usage: demo/make.sh [DIR]
 set -euo pipefail
-dir="${1:-/tmp/club-bookings}"
+dir="${1:-/tmp/ctv-ad-server}"
 [ ! -e "$dir" ] || { echo "$dir already exists" >&2; exit 1; }
 mkdir -p "$dir" && cd "$dir"
 git init -q -b main
 git config user.email demo@example.com && git config commit.gpgsign false && git config core.hooksPath /dev/null
-mkdir -p src/lib k8s demo
-day=0
+mkdir -p src/lib k8s demo tv
+day=1
 commit() { # name, message
-  local at="2026-12-$(printf %02d $((day + 1)))T09:00:00Z"
+  local at; at="2026-12-$(printf %02d $day)T09:00:00Z"
   git add -A && GIT_AUTHOR_DATE="$at" GIT_COMMITTER_DATE="$at" git -c user.name="$1" commit -qm "$2"; day=$((day + 1))
 }
 open() { git checkout -q main && git checkout -qb "$1"; }
+t() { printf "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\n"; cat; }
 
 cat > package.json <<'X'
 {
-  "name": "club-bookings",
+  "name": "ctv-ad-server",
   "private": true,
   "type": "module",
   "scripts": { "test": "node --no-warnings --experimental-strip-types --test \"src/**/*.test.ts\"" }
@@ -29,217 +30,270 @@ cat > seaworthy.json <<'X'
     "customs": { "mode": "block", "args": ["--registry-fixture", "demo/registry.json", "--now", "2026-12-14T09:00:00Z"] },
     "watertight": { "mode": "block" },
     "shipshape": { "mode": "block", "current": "1.35", "target": "1.36", "paths": ["k8s"] },
-    "clash": { "mode": "block" },
-    "edgehound": { "mode": "warn" }
+    "edgehound": { "mode": "block" },
+    "clash": { "mode": "block" }
   },
   "verify": ["npm test"]
 }
 X
 echo '{ "_comment": "Simulated registry data, so the demo is repeatable.", "packages": {}, "advisories": {} }' > demo/registry.json
 cat > src/lib/pricing.ts <<'X'
-export type Court = 'indoor' | 'outdoor';
-
-/** Hourly rates in cents. */
-export const RATES: Record<Court, number> = { indoor: 2000, outdoor: 1200 };
-
-/** Price of a booking in cents. */
-export function bookingPrice(court: Court, hours: number, member: boolean): number {
-  if (hours <= 0) return 0;
-  let price = RATES[court] * hours;
+/** Price in cents for a thousand views of a campaign's ad. */
+export function clearingPrice(cpm: number, liveSport: boolean): number {
+  if (cpm <= 0) return 0;
+  let price = cpm;
 
   return Math.round(price);
 }
 
-/** What the booking page shows. */
-export function quote(court: Court, hours: number, member: boolean): string {
-  const cents = bookingPrice(court, hours, member);
+/** What the advertiser's invoice shows. */
+export function invoiceCpm(cpm: number, liveSport: boolean): string {
+  const cents = clearingPrice(cpm, liveSport);
 
-  return '€' + (cents / 100).toFixed(2);
+  return '$' + (cents / 100).toFixed(2);
 }
 X
-cat > src/lib/pricing.test.ts <<'X'
-import { test } from 'node:test';
-import assert from 'node:assert/strict';
-import { quote } from './pricing.ts';
+t > src/lib/pricing.test.ts <<'X'
+import { invoiceCpm } from './pricing.ts';
 
-test('one hour indoor', () => assert.equal(quote('indoor', 1, false), '€20.00'));
-test('no hours, no charge', () => assert.equal(quote('outdoor', 0, false), '€0.00'));
+test('a normal slot costs what was booked', () => assert.equal(invoiceCpm(2000, false), '$20.00'));
+test('nothing booked, nothing billed', () => assert.equal(invoiceCpm(0, false), '$0.00'));
 X
-cat > src/lib/slots.ts <<'X'
-export const OPEN_HOUR = 7;
-export const CLOSE_HOUR = 22;
+cat > src/lib/frequency.ts <<'X'
+/** Most times one household sees a campaign in a day. */
+export const DAILY_CAP = 4;
 
-/** Is the club open at this hour (0-23)? */
-export function isOpen(hour: number): boolean {
-  return hour >= OPEN_HOUR && hour < CLOSE_HOUR;
+/** May this household see the campaign again today? */
+export function canServe(seenToday: number): boolean {
+  return seenToday < DAILY_CAP;
 }
 X
-cat > src/lib/slots.test.ts <<'X'
-import { test } from 'node:test';
-import assert from 'node:assert/strict';
-import { isOpen } from './slots.ts';
+t > src/lib/frequency.test.ts <<'X'
+import { canServe } from './frequency.ts';
 
-test('open at seven', () => { assert.equal(isOpen(7), true); assert.equal(isOpen(6), false); });
+test('a household that has not seen it can', () => assert.equal(canServe(0), true));
 X
-cat > k8s/web.yaml <<'X'
+cat > src/lib/adbreak.ts <<'X'
+export interface Spot { name: string; seconds: number }
+
+/** The broadcaster gives us two minutes. After that the show is back on. */
+export const BREAK_SECONDS = 120;
+
+/** Runs before the paid ads. */
+export function opening(): Spot[] {
+  return [];
+}
+
+/** The ads the break was sold for. */
+export function paid(): Spot[] {
+  return ['first', 'second', 'third'].map((name) => ({ name, seconds: 30 }));
+}
+
+/** Runs between the paid ads and the end card. */
+export function promos(): Spot[] {
+  return [];
+}
+
+/** Everything in the break, in order. */
+export function adBreak(): Spot[] {
+  return [...opening(), ...paid(), ...promos(), ...closing()];
+}
+
+/** Runs last, just before the show returns. */
+export function closing(): Spot[] {
+  return [];
+}
+X
+t > src/lib/adbreak.test.ts <<'X'
+import { adBreak, BREAK_SECONDS } from './adbreak.ts';
+
+test('the break ends before the show is back', () => {
+  const total = adBreak().reduce((sum, spot) => sum + spot.seconds, 0);
+  assert.ok(total <= BREAK_SECONDS, `the break runs ${total}s and the limit is ${BREAK_SECONDS}s`);
+});
+X
+cat > k8s/ad-server.yaml <<'X'
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: web
+  name: ad-server
 spec:
-  replicas: 2
+  replicas: 6
   selector:
-    matchLabels: { app: web }
+    matchLabels: { app: ad-server }
   template:
     metadata:
-      labels: { app: web }
+      labels: { app: ad-server }
     spec:
       containers:
-        - name: web
-          image: registry.example.com/club-bookings:1.4.0
+        - name: ad-server
+          image: registry.example.com/ctv-ad-server:7.2.0
 X
-commit "Mia" "Club bookings"
-t() { printf "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\n"; cat; }
+commit "Mia" "CTV ad server"
 
-open ana/member-discount
-sed -i "s|  let price = RATES\[court\] \* hours;|&\n  if (member) price *= 0.8; // CLUB-12|" src/lib/pricing.ts
-t > src/lib/discount.test.ts <<'X'
-import { bookingPrice } from './pricing.ts';
+open ana/live-sport-price
+sed -i "s|  let price = cpm;|&\n  if (liveSport) price *= 1.25; // ADS-41|" src/lib/pricing.ts
+t > src/lib/live-sport.test.ts <<'X'
+import { clearingPrice } from './pricing.ts';
 
-test('members pay 20% less', () => {
-  assert.equal(bookingPrice('indoor', 1, true), 1600);
-  assert.equal(bookingPrice('indoor', 1, false), 2000);
+test('live sport costs 25% more', () => {
+  assert.equal(clearingPrice(2000, true), 2500);
+  assert.equal(clearingPrice(2000, false), 2000);
 });
 X
-commit "Ana" "Members pay 20% less (CLUB-12)"
+commit "Ana" "Live sport costs 25% more (ADS-41)"
 
-open ben/member-quote
-sed -i "s|  return '€' + (cents / 100).toFixed(2);|  const shown = member ? Math.round(cents * 0.8) : cents;\n  return '€' + (shown / 100).toFixed(2);|" src/lib/pricing.ts
-t > src/lib/quote.test.ts <<'X'
-import { quote } from './pricing.ts';
-
-test('the booking page shows the member price', () => {
-  assert.equal(quote('indoor', 1, true), '€16.00');
-  assert.equal(quote('indoor', 1, false), '€20.00');
-});
-X
-commit "Ben" "Show the member price on the booking page (CLUB-12)"
-
-open cara/winter-hours
-sed -i 's/CLOSE_HOUR = 22/CLOSE_HOUR = 21/' src/lib/slots.ts
-t > src/lib/winter.test.ts <<'X'
-import { isOpen } from './slots.ts';
-
-test('closes at nine in winter', () => { assert.equal(isOpen(20), true); assert.equal(isOpen(21), false); });
-X
-commit "Cara" "Winter hours: close at 21:00"
-
-open dev/floodlights
-cat > src/lib/floodlights.ts <<'X'
-import { isOpen } from './slots.ts';
-
-/** Evening slots that need the floodlights on. */
-export function isFloodlit(hour: number): boolean {
-  return hour >= 18 && isOpen(hour);
-}
-X
-t > src/lib/floodlights.test.ts <<'X'
-import { isFloodlit } from './floodlights.ts';
-
-test('floodlights from six until the last slot', () => {
-  assert.equal(isFloodlit(17), false);
-  assert.equal(isFloodlit(18), true);
-  assert.equal(isFloodlit(21), true);
-  assert.equal(isFloodlit(22), false);
-});
-X
-commit "Dev" "Floodlit evening slots"
-
-open eve/late-fee
-cat > src/lib/fees.ts <<'X'
-/** Fee in cents for cancelling late: half the price inside 24 hours, all of it inside 2. */
-export function lateFee(price: number, hoursBefore: number): number {
-  if (hoursBefore < 2) return price;
-  if (hoursBefore < 24) return Math.round(price * 0.5);
-  return 0;
-}
-X
-t > src/lib/fees.test.ts <<'X'
-import { lateFee } from './fees.ts';
-
-test('late fee', () => { assert.ok(lateFee(2000, 12) >= 0); });
-X
-commit "Eve" "Charge a late cancellation fee"
-
-open finn/pdf-invoices
-cat > src/lib/invoice.ts <<'X'
-/** Turns invoice HTML into a PDF. */
-export async function renderInvoice(html: string, load = () => import('club-invoice-pdf')) {
-  const { render } = await load();
-  return render(html);
-}
-X
+open ben/live-sport-invoice
+sed -i "s|  return '\\$' + (cents / 100).toFixed(2);|  const billed = liveSport ? Math.round(cents * 1.25) : cents;\n  return '\$' + (billed / 100).toFixed(2);|" src/lib/pricing.ts
 t > src/lib/invoice.test.ts <<'X'
-import { renderInvoice } from './invoice.ts';
+import { invoiceCpm } from './pricing.ts';
 
-test('renders the invoice it is given', async () => {
-  const fake = async () => ({ render: (h: string) => 'pdf:' + h });
-  assert.equal(await renderInvoice('<b>hi</b>', fake as any), 'pdf:<b>hi</b>');
+test('the invoice shows the live sport price', () => {
+  assert.equal(invoiceCpm(2000, true), '$25.00');
+  assert.equal(invoiceCpm(2000, false), '$20.00');
 });
 X
-commit "Finn" "Email invoices as PDF"
+commit "Ben" "Show the live sport price on invoices (ADS-41)"
 
-open gil/seed-data
+open cara/lower-cap
+sed -i 's/DAILY_CAP = 4/DAILY_CAP = 3/' src/lib/frequency.ts
+t > src/lib/cap.test.ts <<'X'
+import { canServe } from './frequency.ts';
+
+test('three times a day and no more', () => { assert.equal(canServe(2), true); assert.equal(canServe(3), false); });
+X
+commit "Cara" "Show an ad to a household 3 times a day, not 4"
+
+open dev/story-ads
+cat > src/lib/story.ts <<'X'
+import { canServe } from './frequency.ts';
+
+/** A story told in four ads. Which part does this household see next? */
+export function nextPart(seenToday: number): number | null {
+  return canServe(seenToday) ? seenToday + 1 : null;
+}
+X
+t > src/lib/story.test.ts <<'X'
+import { nextPart } from './story.ts';
+
+test('a household sees the story through to part four', () => {
+  assert.deepEqual([0, 1, 2, 3, 4].map(nextPart), [1, 2, 3, 4, null]);
+});
+X
+commit "Dev" "Tell a story across four ads"
+
+open eve/make-goods
+cat > src/lib/makegood.ts <<'X'
+/** Views we owe an advertiser when a campaign falls short, plus 10% for the trouble. */
+export function makeGood(booked: number, delivered: number): number {
+  if (delivered >= booked) return 0;
+  return Math.ceil((booked - delivered) * 1.1);
+}
+X
+t > src/lib/makegood.test.ts <<'X'
+import { makeGood } from './makegood.ts';
+
+test('make-goods', () => { assert.ok(makeGood(1000, 900) >= 0); });
+X
+commit "Eve" "Pay back views we failed to deliver"
+
+open finn/partner-tags
+cat > src/lib/partner.ts <<'X'
+/** Reads the ad tag a partner sends us. */
+export async function readTag(xml: string, load = () => import('vast-ctv-parser')) {
+  const { parse } = await load();
+  return parse(xml);
+}
+X
+t > src/lib/partner.test.ts <<'X'
+import { readTag } from './partner.ts';
+
+test('reads the tag it is given', async () => {
+  const fake = async () => ({ parse: (x: string) => 'ad:' + x });
+  assert.equal(await readTag('<VAST/>', fake as any), 'ad:<VAST/>');
+});
+X
+commit "Finn" "Accept ad tags from partners"
+
+open gil/device-list
 python3 - <<'X'
-p = 'k8s/web.yaml'; s = open(p).read()
+p = 'k8s/ad-server.yaml'; s = open(p).read()
 open(p, 'w').write(s + """          volumeMounts:
-            - { name: courts, mountPath: /data }
+            - { name: devices, mountPath: /data }
       volumes:
-        - name: courts
+        - name: devices
           gitRepo:
-            repository: https://git.example.com/club/courts.git
+            repository: https://git.example.com/ads/tv-devices.git
 """)
 X
-commit "Gil" "Load court data from git at start-up"
+commit "Gil" "Load the TV device list at start-up"
 
-open hana/initials
-cat > src/lib/initials.ts <<'X'
-/** Initials for the member badge: "Aoife Ní Bhriain" becomes "AB". */
-export function initials(name: string): string {
-  const parts = name.trim().split(/\s+/);
-  const last = parts.length > 1 ? parts[parts.length - 1][0] : '';
-  return (parts[0].slice(0, 1) + last).toUpperCase();
+open hana/shop-overlay
+cat > src/lib/overlay.ts <<'X'
+/** The offer appears after five seconds and leaves two seconds before the ad ends. */
+export function overlayVisible(at: number, adSeconds: number): boolean {
+  return at >= 5 && at < adSeconds - 2;
 }
 X
-t > src/lib/initials.test.ts <<'X'
-import { initials } from './initials.ts';
+t > src/lib/overlay.test.ts <<'X'
+import { overlayVisible } from './overlay.ts';
 
-test('first and last', () => assert.equal(initials('  aoife Ní bhriain '), 'AB'));
-test('one name', () => assert.equal(initials('Cher'), 'C'));
-test('two names', () => assert.equal(initials('Ana Byrne'), 'AB'));
-test('no name', () => assert.equal(initials('  '), ''));
-X
-commit "Hana" "Initials on member badges"
-
-open ivan/booking-window
-cat > src/lib/window.ts <<'X'
-/** Members can book 14 days ahead, everyone else 7. */
-export function canBook(daysAhead: number, member: boolean): boolean {
-  return daysAhead >= 0 && daysAhead <= (member ? 14 : 7);
-}
-X
-t > src/lib/window.test.ts <<'X'
-import { canBook } from './window.ts';
-
-test('booking window', () => {
-  assert.equal(canBook(0, false), true);
-  assert.equal(canBook(-1, true), false);
-  assert.equal(canBook(7, false), true);
-  assert.equal(canBook(8, false), false);
-  assert.equal(canBook(14, true), true);
-  assert.equal(canBook(15, true), false);
+test('shows from five seconds until two before the end', () => {
+  assert.deepEqual([4, 5, 27, 28].map((s) => overlayVisible(s, 30)), [false, true, true, false]);
 });
 X
-commit "Ivan" "Members book two weeks ahead"
+cat > tv/overlay.html <<'X'
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Shop overlay</title><style>
+body { margin: 0; height: 100vh; background: linear-gradient(#2b4a3a, #11241b); color: #fff; font: 40px system-ui, sans-serif; }
+.offer { position: absolute; right: 6vw; bottom: 8vh; background: #fff; color: #11241b; padding: 40px 48px; width: 620px; }
+.offer h1 { font-size: 48px; margin: 0 0 12px; } .offer p { margin: 0 0 28px; }
+.cta { background: #e4572e; color: #fff; padding: 22px 30px; font-weight: 700; text-align: center; cursor: pointer; }
+</style></head><body>
+<div class="offer"><h1>Trail boots, $89</h1><p>Send the link to your phone.</p>
+<div class="cta" id="send">Send to my phone</div></div>
+<script>document.getElementById('send').onclick = (e) => { e.target.textContent = 'Sent'; };</script>
+</body></html>
+X
+commit "Hana" "Shop from the ad with your remote"
+
+open ivan/sponsor-bumper
+python3 - <<'X'
+p = 'src/lib/adbreak.ts'; s = open(p).read()
+a = s.index('export function opening')
+open(p, 'w').write(s[:a] + s[a:].replace('return [];', "return [{ name: 'sponsor bumper', seconds: 10 }];", 1))
+X
+t > src/lib/bumper.test.ts <<'X'
+import { opening } from './adbreak.ts';
+
+test('the sponsor opens the break', () => assert.deepEqual(opening(), [{ name: 'sponsor bumper', seconds: 10 }]));
+X
+commit "Ivan" "Open the break with a 10-second sponsor bumper"
+
+open jo/show-promo
+python3 - <<'X'
+p = 'src/lib/adbreak.ts'; s = open(p).read()
+a = s.index('export function promos')
+open(p, 'w').write(s[:a] + s[a:].replace('return [];', "return [{ name: 'show promo', seconds: 15 }];", 1))
+X
+t > src/lib/promo.test.ts <<'X'
+import { promos } from './adbreak.ts';
+
+test('the promo follows the paid ads', () => assert.deepEqual(promos(), [{ name: 'show promo', seconds: 15 }]));
+X
+commit "Jo" "Promote our own shows for 15 seconds"
+
+open kit/end-card
+python3 - <<'X'
+p = 'src/lib/adbreak.ts'; s = open(p).read()
+a = s.index('export function closing')
+open(p, 'w').write(s[:a] + s[a:].replace('return [];', "return [{ name: 'QR end card', seconds: 8 }];", 1))
+X
+t > src/lib/endcard.test.ts <<'X'
+import { closing } from './adbreak.ts';
+
+test('the QR code closes the break', () => assert.deepEqual(closing(), [{ name: 'QR end card', seconds: 8 }]));
+X
+commit "Kit" "Close the break with an 8-second QR code"
 git checkout -q main
-echo "$dir: nine open branches"
+echo "$dir: eleven open branches"

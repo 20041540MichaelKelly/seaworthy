@@ -106,5 +106,8 @@ func example(in, base, left, right, both string) string {
 	if left != right {
 		alone = "with one " + left + ", with the other " + right
 	}
-	return fmt.Sprintf("For %s: today %s, %s, with both %s", in, base, alone, both)
+	if in != "" {
+		in = "For " + in + ": "
+	}
+	return fmt.Sprintf("%stoday %s, %s, with both %s", in, base, alone, both)
 }

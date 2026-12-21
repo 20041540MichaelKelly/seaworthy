@@ -84,6 +84,15 @@ func Scratch(src string) (Repo, func(), error) {
 	if sh, _ := s.Git("rev-parse", "--is-shallow-repository"); sh == "true" {
 		return Repo{}, nil, errors.New("this is a shallow clone; fetch full history first (actions/checkout: fetch-depth: 0)")
 	}
+	return borrow(top)
+}
+
+// Fork makes a second throwaway clone of a scratch clone. Git cannot safely
+// add worktrees to one repository from several processes at once, and
+// Watertight adds its own, so work done in parallel gets a clone each.
+func (r Repo) Fork() (Repo, func(), error) { return borrow(r.Dir) }
+
+func borrow(top string) (Repo, func(), error) {
 	tmp, err := os.MkdirTemp("", "seaworthy-")
 	if err != nil {
 		return Repo{}, nil, err

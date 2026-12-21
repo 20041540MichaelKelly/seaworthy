@@ -129,7 +129,12 @@ func (s *Session) Check(p *model.PR) error {
 	if err != nil {
 		return fmt.Errorf("%s shares no history with %s", p.Name, s.Base)
 	}
-	p.Gates = gates.Judge(gates.Context{Repo: s.Repo, Base: mb, Head: p.Head, Policy: s.Policy, QA: s.QA[p.Name], Now: s.Now})
+	repo, done, err := s.Repo.Fork()
+	if err != nil {
+		return err
+	}
+	defer done()
+	p.Gates = gates.Judge(gates.Context{Repo: repo, Base: mb, Head: p.Head, Policy: s.Policy, QA: s.QA[p.Name], Now: s.Now})
 	p.Settle()
 	return nil
 }

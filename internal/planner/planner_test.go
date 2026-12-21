@@ -134,6 +134,30 @@ func TestPlan(t *testing.T) {
 	}
 }
 
+// Judging in parallel once made git trip over its own worktree list.
+func TestJudgingInParallelIsSteady(t *testing.T) {
+	r := newRepo(t, basic)
+	stub := filepath.Join(t.TempDir(), "w") // adds worktrees of its own, as Watertight does
+	os.WriteFile(stub, []byte(`#!/bin/sh
+while [ $# -gt 0 ]; do [ "$1" = --out ] && out=$2; shift; done
+for i in 1 2 3; do git worktree add -q --detach "$out/w$i" HEAD || exit 3; git worktree remove --force "$out/w$i" || exit 3; done
+echo '{"verdict":"pass","gates":[]}' > "$out/report.json"`), 0o755)
+	t.Setenv("SEAWORTHY_WATERTIGHT", stub)
+	for i := 0; i < 16; i++ {
+		b := string(rune('a' + i))
+		r.branch("main", b, b+".txt")
+	}
+	p := r.plan(func(o *Options) { o.Workers = 16 })
+	if n := len(p.In(model.Merge)); n != 16 {
+		for i := range p.PRs {
+			if !p.PRs[i].Ready() {
+				t.Log(p.PRs[i].Name, p.PRs[i].Gates)
+			}
+		}
+		t.Errorf("%d of 16 judged ready", n)
+	}
+}
+
 func TestThreeThatOnlyBreakTogether(t *testing.T) {
 	r := newRepo(t, basic)
 	r.write("run.sh", "[ $(ls *.txt 2>/dev/null | wc -l) -lt 3 ]\n")
