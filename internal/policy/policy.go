@@ -59,6 +59,7 @@ type Policy struct {
 	Tickets         *Tickets          `json:"tickets,omitempty"`
 	Kubernetes      *Kubernetes       `json:"kubernetes,omitempty"`
 	Vulnerabilities string            `json:"vulnerabilities,omitempty"` // least severity that blocks, or off
+	Prepare         []string          `json:"prepare,omitempty"`         // run in each fresh checkout before its tests
 	Verify          []string          `json:"verify,omitempty"`          // must pass after every merge
 	Minutes         int               `json:"verifyMinutes,omitempty"`
 	Results         *Results          `json:"results,omitempty"`
@@ -151,6 +152,11 @@ func Parse(b []byte) (*Policy, error) {
 	if r := in.Results; r != nil && r.Run == "" {
 		return bad("results needs run, a command that reports each test")
 	}
+	for i, c := range in.Prepare {
+		if strings.TrimSpace(c) == "" {
+			return bad("prepare step %d is empty", i+1)
+		}
+	}
 	if in.Minutes <= 0 {
 		return bad("verifyMinutes must be more than 0")
 	}
@@ -223,6 +229,9 @@ func (p *Policy) Floor(org *Policy) []string {
 	if strict(org.Vulnerabilities) > strict(p.Vulnerabilities) {
 		say("vulnerabilities", p.Vulnerabilities, org.Vulnerabilities)
 		p.Vulnerabilities = org.Vulnerabilities
+	}
+	if len(p.Prepare) == 0 {
+		p.Prepare = org.Prepare
 	}
 	if len(p.Verify) == 0 {
 		p.Verify = org.Verify

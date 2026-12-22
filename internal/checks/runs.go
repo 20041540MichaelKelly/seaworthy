@@ -243,9 +243,19 @@ func Prepare(dir, modules string, p *policy.Policy) error {
 		b, _ := at(filepath.Dir(modules))(f)
 		same = same && bytes.Equal(a, b)
 	}
+	if err := install(dir, modules, there, same, p, at); err != nil {
+		return err
+	}
+	return runPrepareSteps(dir, p)
+}
+
+func install(dir, modules, there string, same bool, p *policy.Policy, at func(string) func(string) ([]byte, bool)) error {
 	if modules != "" && (same || !p.Auto) {
-		os.Symlink(modules, there)
-		return nil
+		if len(p.Prepare) > 0 {
+			// Prepare steps such as prisma generate write into node_modules, so the borrowed copy must not be shared.
+			return borrowCopy(modules, there, p)
+		}
+		return os.Symlink(modules, there)
 	}
 	if !p.Auto {
 		return nil
@@ -254,12 +264,39 @@ func Prepare(dir, modules string, p *policy.Policy) error {
 	if cmd == "" {
 		return nil
 	}
-	res, err := gitx.Run(dir, time.Duration(max(1, p.Minutes))*time.Minute, []string{"CI=true"}, "sh", "-c", cmd)
+	res, err := gitx.Run(dir, minutes(p), []string{"CI=true"}, "sh", "-c", cmd)
 	if err == nil && (res.Code != 0 || res.TimedOut) {
 		err = fmt.Errorf("its packages could not be installed: `%s` ended with code %d: %s", cmd, res.Code, tail(res.Err))
 	}
 	return err
 }
+
+func borrowCopy(modules, there string, p *policy.Policy) error {
+	if err := os.RemoveAll(there); err != nil { // a copy left by the merge before this one
+		return err
+	}
+	res, err := gitx.Run(filepath.Dir(there), minutes(p), nil, "cp", "-a", modules, there)
+	if err == nil && (res.Code != 0 || res.TimedOut) {
+		err = fmt.Errorf("node_modules could not be copied for the prepare steps: cp ended with code %d: %s", res.Code, tail(res.Err))
+	}
+	return err
+}
+
+// runPrepareSteps builds files git does not track, such as a shared package or a generated client.
+func runPrepareSteps(dir string, p *policy.Policy) error {
+	for _, cmd := range p.Prepare {
+		res, err := gitx.Run(dir, minutes(p), []string{"CI=true"}, "sh", "-c", cmd)
+		if err != nil {
+			return err
+		}
+		if res.Code != 0 || res.TimedOut {
+			return fmt.Errorf("prepare step `%s` ended with code %d: %s", cmd, res.Code, tail(res.Err))
+		}
+	}
+	return nil
+}
+
+func minutes(p *policy.Policy) time.Duration { return time.Duration(max(1, p.Minutes)) * time.Minute }
 
 // results runs the project's tests in dir and reads each one's outcome.
 func results(dir string, g policy.Results, limit time.Duration) ([]criteria.Case, error) {

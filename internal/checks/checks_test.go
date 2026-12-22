@@ -158,3 +158,19 @@ func TestTimeoutKillsTheWholeGroup(t *testing.T) {
 		t.Errorf("%+v %v after %s", r, err, time.Since(t0))
 	}
 }
+
+func TestPrepareRunsBeforeTheTests(t *testing.T) {
+	dir := t.TempDir()
+	p := policy.Default()
+	p.Prepare = []string{"mkdir -p shared/dist && echo built > shared/dist/index.js"}
+	if err := Prepare(dir, "", p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "shared/dist/index.js")); err != nil {
+		t.Error("prepare step did not run in the checkout")
+	}
+	p.Prepare = []string{"exit 3"}
+	if err := Prepare(dir, "", p); err == nil || !strings.Contains(err.Error(), "exit 3") {
+		t.Errorf("a failing prepare step must stop the run, got %v", err)
+	}
+}

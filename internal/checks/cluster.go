@@ -59,7 +59,7 @@ func cluster(e *evidence) model.Check {
 		if n == 0 {
 			return r, nil
 		}
-		res, err := run("shipshape", wt.Dir, 2*time.Minute, &r, args...)
+		res, err := run("shipshape", wt.Dir, 2*time.Minute, nil, &r, args...)
 		if err == nil && res.Code > 1 {
 			err = fmt.Errorf("shipshape stopped with code %d: %s", res.Code, tail(res.Err))
 		}
