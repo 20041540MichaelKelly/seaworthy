@@ -57,8 +57,14 @@ type Check struct {
 	// Security only.
 	Cures []string `json:"cures,omitempty"` // serious known problems this change gets rid of
 
-	// Effects only: what could not be followed.
+	// What this check could not see.
 	Blind []string `json:"blind,omitempty"`
+
+	// Rules only: what sort of change it is, such as frontend or full stack.
+	Kind string `json:"kind,omitempty"`
+
+	// Trial only: folders holding the evidence of each run.
+	Evidence []string `json:"evidence,omitempty"`
 
 	// Tickets only.
 	Claims []Claim `json:"claims,omitempty"` // what the ticket asked for, and whether it is shown
@@ -71,8 +77,8 @@ var Questions = []struct{ Name, Ask string }{
 	{"security", "Is what it brings in safe?"},
 	{"tests", "Do its tests prove it works?"},
 	{"effects", "What else did it change?"},
+	{"trial", "Does it work when it is really run?"},
 	{"tickets", "Does it do what was asked, and keep what was promised?"},
-	{"screens", "Does it work for someone using it?"},
 	{"cluster", "Will the cluster run it?"},
 	{"together", "Does it fit with the rest?"},
 }
@@ -88,6 +94,7 @@ type Claim struct {
 const (
 	Shown  = "shown"   // a test passes, and failed before this change
 	ByHand = "by hand" // a person tried it on this commit
+	Tried  = "tried"   // shown by running the old and new versions side by side
 	Doubt  = "doubt"   // there is a test, but it does not settle it
 	Absent = "absent"  // nothing shows it
 	Broken = "broken"  // its test fails
@@ -250,6 +257,14 @@ type Line struct {
 	Done  bool   `json:"done"`  // true once the plan merges
 	State string `json:"state"` // in words
 	PR    string `json:"pr,omitempty"`
+}
+
+// Kind is what sort of change it is, such as frontend or full stack.
+func (p *PR) Kind() string {
+	if c := p.Check("rules"); c != nil {
+		return c.Kind
+	}
+	return ""
 }
 
 // Check returns one check's result, or nil.

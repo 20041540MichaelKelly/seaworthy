@@ -13,6 +13,7 @@ import (
 
 	"github.com/20041540MichaelKelly/seaworthy/internal/effects"
 	"github.com/20041540MichaelKelly/seaworthy/internal/gitx"
+	"github.com/20041540MichaelKelly/seaworthy/internal/kind"
 	"github.com/20041540MichaelKelly/seaworthy/internal/model"
 	"github.com/20041540MichaelKelly/seaworthy/internal/rename"
 )
@@ -40,9 +41,15 @@ func sideEffects(e *evidence) model.Check {
 	if err != nil {
 		return failed("%v", err)
 	}
+	placed := map[string]bool{} // what other checks answer for
+	for _, a := range []string{kind.Screen, kind.Cluster, kind.Deploy, kind.Tests, kind.Prose} {
+		for _, f := range e.kind().Files[a] {
+			placed[f] = !others.MatchString(f)
+		}
+	}
 	for _, f := range e.files {
 		switch {
-		case effects.Code(f) || testFile.MatchString(f) || prose.MatchString(f):
+		case placed[f] || effects.Code(f) || testFile.MatchString(f) || prose.MatchString(f):
 		case pinned.MatchString(f):
 			out.Blind = append(out.Blind, f+": what its package changes do")
 		case others.MatchString(f):
@@ -188,6 +195,13 @@ func (e *evidence) moved(test string) string {
 // change describes the pull request to the effects package, with the tests to
 // run on each side: the original ones, and the ones it brings.
 func (e *evidence) change() (*effects.Change, map[string][2][]byte, error) {
+	if e.diff == nil && e.diffErr == nil {
+		e.diff, e.diffTests, e.diffErr = e.describe()
+	}
+	return e.diff, e.diffTests, e.diffErr
+}
+
+func (e *evidence) describe() (*effects.Change, map[string][2][]byte, error) {
 	tree := func(sha string) (*effects.Tree, error) {
 		list, err := e.Repo.Git("ls-tree", "-r", "-z", "--name-only", sha)
 		if err != nil {

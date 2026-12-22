@@ -21,6 +21,21 @@ func code(s string) string {
 	return "`" + strings.NewReplacer("`", "'", "\n", " ", "|", "\\|").Replace(s) + "`"
 }
 
+func upper(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// blinds is everything the checks could not see.
+func blinds(pr *model.PR) (out []string) {
+	for _, c := range pr.Checks {
+		out = append(out, c.Blind...)
+	}
+	return
+}
+
 // ask is a check by the question it answers.
 func ask(name string) string {
 	for _, q := range model.Questions {
@@ -107,14 +122,15 @@ func checksMD(o *strings.Builder, pr *model.PR) {
 	o.WriteString("| | | |\n|---|---|---|\n")
 	for _, g := range pr.Checks {
 		if g.Name == "rules" && g.Status == model.Pass {
+			fmt.Fprintf(o, "| | What kind of change is it? | %s |\n", md(upper(strings.TrimSuffix(g.Summary, ", judged by the base branch's rules"))))
 			continue
 		}
 		fmt.Fprintf(o, "| %s | %s | %s |\n", icon[g.Status], ask(g.Name), md(g.Summary))
 	}
 	o.WriteString("\n")
-	if g := pr.Check("effects"); g != nil && len(g.Blind) > 0 {
-		fmt.Fprintf(o, "<details><summary>Not followed (%d)</summary>\n\n", len(g.Blind))
-		for _, b := range g.Blind {
+	if bs := blinds(pr); len(bs) > 0 {
+		fmt.Fprintf(o, "<details><summary>Not checked (%d)</summary>\n\n", len(bs))
+		for _, b := range bs {
 			fmt.Fprintf(o, "- %s\n", md(b))
 		}
 		o.WriteString("\n</details>\n\n")
@@ -123,10 +139,10 @@ func checksMD(o *strings.Builder, pr *model.PR) {
 		o.WriteString("### What the ticket asked for\n\n")
 		for _, c := range g.Claims {
 			box := " "
-			if c.State == model.Shown || c.State == model.ByHand {
+			if c.State == model.Shown || c.State == model.ByHand || c.State == model.Tried {
 				box = "x"
 			}
-			fmt.Fprintf(o, "- [%s] **%s** %s (%s)\n", box, md(c.ID), md(c.Text), map[string]string{model.Shown: "shown by a test", model.ByHand: "tried by hand", model.Doubt: "not settled", model.Absent: "nothing shows it", model.Broken: "its test fails"}[c.State])
+			fmt.Fprintf(o, "- [%s] **%s** %s (%s)\n", box, md(c.ID), md(c.Text), map[string]string{model.Shown: "shown by a test", model.ByHand: "tried by hand", model.Tried: "shown by running old and new side by side", model.Doubt: "not settled", model.Absent: "nothing shows it", model.Broken: "its test fails"}[c.State])
 		}
 		for _, c := range g.Kept {
 			switch c.State {

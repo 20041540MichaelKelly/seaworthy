@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -23,19 +24,20 @@ import (
 
 // Options is what a run needs from the command line.
 type Options struct {
-	Dir     string
-	Name    string // repository name shown in reports
-	Base    string
-	Org     *policy.Policy // company floor, may be nil
-	PRs     []model.PR     // empty means every local branch except the base
-	Results string         // directory of reports from earlier `check` runs
-	First   []string       // pull requests asked to go first
-	QA      map[string]string
-	Tickets criteria.Book // nil when none were supplied
-	Known   vuln.Source   // nil means osv.dev
-	Workers int
-	Now     time.Time
-	Log     func(string, ...any)
+	Dir      string
+	Name     string // repository name shown in reports
+	Base     string
+	Org      *policy.Policy // company floor, may be nil
+	PRs      []model.PR     // empty means every local branch except the base
+	Results  string         // directory of reports from earlier `check` runs
+	First    []string       // pull requests asked to go first
+	QA       map[string]string
+	Tickets  criteria.Book // nil when none were supplied
+	Known    vuln.Source   // nil means osv.dev
+	Evidence string        // directory to keep the evidence of trials in, if any
+	Workers  int
+	Now      time.Time
+	Log      func(string, ...any)
 }
 
 // Session is an opened repository with the policy it will be judged by.
@@ -143,9 +145,16 @@ func (s *Session) Check(p *model.PR) error {
 	}
 	defer done()
 	p.Checks = checks.Judge(checks.Context{Repo: repo, Base: mb, Head: p.Head, Policy: s.Policy, QA: s.QA[p.Name], Now: s.Now,
-		About: about(p), Tickets: s.Tickets, Modules: s.modules, Known: s.Known, Shared: &s.shared})
+		About: about(p), Tickets: s.Tickets, Modules: s.modules, Known: s.Known, Shared: &s.shared, Evidence: s.evidence(p.Name)})
 	p.Settle()
 	return nil
+}
+
+func (s *Session) evidence(name string) string {
+	if s.Evidence == "" {
+		return ""
+	}
+	return filepath.Join(s.Evidence, regexp.MustCompile(`[^\w.-]+`).ReplaceAllString(name, "-"))
 }
 
 func about(p *model.PR) string { return p.Name + "\n" + p.Title }
@@ -360,6 +369,14 @@ func (s *Session) place(plan *model.Plan, ready []string, compared bool) {
 	}
 	accept := func(n, proof string, secs float64) {
 		landed = append(landed, n)
+		if c := plan.PR(n).Check("cluster"); c != nil && len(c.Blind) > 0 { // say it where the decision is made
+			var fs []string
+			for _, b := range c.Blind {
+				f, _, _ := strings.Cut(b, ": ")
+				fs = append(fs, f)
+			}
+			proof += "; not checked by anything here: " + strings.Join(fs, ", ")
+		}
 		slots[n] = &model.Slot{Name: n, Place: model.Merge, Order: len(landed), Proof: proof, Seconds: secs}
 	}
 	pick := Choose(nodes)

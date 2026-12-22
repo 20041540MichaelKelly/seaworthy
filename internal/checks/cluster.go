@@ -40,7 +40,7 @@ func cluster(e *evidence) model.Check {
 		}
 	}
 	if !touched {
-		return model.Check{Status: model.Skipped, Summary: "no Kubernetes manifests changed"}
+		return model.Check{Status: model.Skipped, Summary: "no Kubernetes manifests changed", Blind: unchecked(e)}
 	}
 	scan := func(sha string) (k8s, error) {
 		var r k8s
@@ -79,7 +79,7 @@ func cluster(e *evidence) model.Check {
 	for _, f := range before.Findings {
 		old[f.Rule+"\x00"+f.Kind+"\x00"+f.Name+"\x00"+f.File]++
 	}
-	out, had := model.Check{}, 0
+	out, had := model.Check{Blind: unchecked(e)}, 0
 	for _, f := range after.Findings {
 		k := f.Rule + "\x00" + f.Kind + "\x00" + f.Name + "\x00" + f.File
 		if old[k] > 0 {

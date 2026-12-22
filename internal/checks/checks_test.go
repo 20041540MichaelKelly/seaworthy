@@ -105,7 +105,7 @@ func TestToolTroubleIsNeverAPass(t *testing.T) {
 	}
 }
 
-func TestScreens(t *testing.T) {
+func TestTrialReadsAnExploratoryRun(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "findings.md"), []byte(`# Findings
 ### F-001: Booking - double charge when pay is clicked twice
@@ -117,7 +117,7 @@ func TestScreens(t *testing.T) {
 ### F-003: Refund - no way to test it here
 - Status: BLOCKED
 `), 0o644)
-	g := screens(&evidence{Context: Context{QA: dir}})
+	g := trial(&evidence{Context: Context{QA: dir}})
 	var got []string
 	for _, f := range g.Findings {
 		got = append(got, f.Rule+" "+string(f.Level))
@@ -125,10 +125,10 @@ func TestScreens(t *testing.T) {
 	if s := strings.Join(got, ", "); s != "F-001 block, F-002 warn, F-003 info" {
 		t.Error(s)
 	}
-	if g := screens(&evidence{}); g.Status != model.Skipped {
+	if g := trial(&evidence{}); g.Status != model.Skipped {
 		t.Error("a run that never happened was not marked as skipped")
 	}
-	if g := screens(&evidence{Context: Context{QA: "/nowhere"}}); g.Status != model.Unknown {
+	if g := trial(&evidence{Context: Context{QA: "/nowhere"}}); g.Status != model.Unknown {
 		t.Error("an unreadable run was not marked as unknown")
 	}
 }

@@ -39,7 +39,7 @@ func TestAnEmptyPolicyIsStrict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for c, want := range map[string]string{"security": "block", "tests": "block", "together": "block", "effects": "warn", "screens": "warn", "tickets": "off", "cluster": "off"} {
+	for c, want := range map[string]string{"security": "block", "tests": "block", "together": "block", "effects": "warn", "trial": "block", "tickets": "off", "cluster": "off"} {
 		if p.Mode(c) != want {
 			t.Errorf("%s is %s, want %s", c, p.Mode(c), want)
 		}
@@ -152,5 +152,15 @@ func TestInstall(t *testing.T) {
 		if got := Install(func(f string) ([]byte, bool) { s, ok := files[f]; return []byte(s), ok }); got != want {
 			t.Errorf("%q, want %q", got, want)
 		}
+	}
+}
+
+func TestTheOldNameForTrialStillWorks(t *testing.T) {
+	p, err := Parse([]byte(`{"checks":{"screens":"warn"}}`))
+	if err != nil || p.Mode("trial") != "warn" {
+		t.Errorf("%v, %v", p, err)
+	}
+	if _, err := Parse([]byte(`{"checks":{"screens":"warn","trial":"block"}}`)); err == nil {
+		t.Error("two answers to one question were accepted")
 	}
 }

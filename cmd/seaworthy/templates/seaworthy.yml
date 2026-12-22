@@ -65,3 +65,11 @@ jobs:
           if-no-files-found: ignore
           overwrite: true
           retention-days: 30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: # the old version and the new, side by side; its pictures are not redacted
+          name: evidence-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/seaworthy/evidence
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 14

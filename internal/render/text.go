@@ -6,6 +6,7 @@ package render
 import (
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 
 	"github.com/20041540MichaelKelly/seaworthy/internal/model"
@@ -95,6 +96,9 @@ func Text(w io.Writer, p *model.Plan, colour bool) {
 	for _, s := range p.In(model.Merge) {
 		pr := p.PR(s.Name)
 		fmt.Fprintf(w, "  %s %s  %s\n", k.c("1;32", fmt.Sprintf("%2d", s.Order)), pad(label(pr), wide), pr.Title)
+		if _, not, ok := strings.Cut(s.Proof, "; not checked"); ok {
+			fmt.Fprintf(w, "     %s\n", k.c("33", "not checked"+not))
+		}
 	}
 	if t := Proof(p); t != "" {
 		fmt.Fprintln(w, "  "+k.c("2", t))
@@ -221,18 +225,21 @@ func OneText(w io.Writer, p *model.PR, colour bool) {
 			}
 		}
 	}
-	if c := p.Check("effects"); c != nil {
-		blind(w, k, c)
+	blind(w, k, blinds(p))
+	if c := p.Check("trial"); c != nil {
+		for _, d := range c.Evidence {
+			fmt.Fprintf(w, "\nEvidence: %s\n", filepath.Join(d, "report.html"))
+		}
 	}
 	fmt.Fprintf(w, "\n%s\n", k.c("1", Verdict(p)))
 }
 
-func blind(w io.Writer, k paint, c *model.Check) {
-	if len(c.Blind) == 0 {
+func blind(w io.Writer, k paint, bs []string) {
+	if len(bs) == 0 {
 		return
 	}
-	fmt.Fprintf(w, "\n%s\n", k.c("1", "Not followed"))
-	for _, b := range c.Blind {
+	fmt.Fprintf(w, "\n%s\n", k.c("1", "Not checked"))
+	for _, b := range bs {
 		fmt.Fprintf(w, "  %s\n", b)
 	}
 }
@@ -244,7 +251,7 @@ func Effects(w io.Writer, title string, c *model.Check, colour bool) {
 	for _, f := range c.Findings {
 		fmt.Fprintf(w, "\n  %s\n      at   %s\n      why  %s\n", f.Title, at(f), f.Detail)
 	}
-	blind(w, k, c)
+	blind(w, k, c.Blind)
 	fmt.Fprintln(w)
 }
 

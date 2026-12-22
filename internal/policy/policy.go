@@ -78,7 +78,7 @@ var (
 
 // Default is used when a repository has no policy file.
 func Default() *Policy {
-	return &Policy{Checks: map[string]string{"security": "block", "tests": "block", "tickets": "block", "effects": "warn", "screens": "warn", "cluster": "block", "together": "block"}, Vulnerabilities: "high", Minutes: 10}
+	return &Policy{Checks: map[string]string{"security": "block", "tests": "block", "tickets": "block", "effects": "warn", "trial": "block", "cluster": "block", "together": "block"}, Vulnerabilities: "high", Minutes: 10}
 }
 
 // Mode is how strict a check is. Two need to be told something before they can run.
@@ -114,7 +114,7 @@ func Parse(b []byte) (*Policy, error) {
 	bad := func(f string, a ...any) (*Policy, error) { return nil, fmt.Errorf(File+": "+f, a...) }
 	var keys map[string]json.RawMessage
 	if json.Unmarshal(b, &keys) == nil && keys["gates"] != nil {
-		return bad(`"gates" is the old layout. Checks are now named for the question they answer: customs is security, watertight is tests, criteria is tickets, edgehound is screens, shipshape is kubernetes, clash is together. See "Policy" in the README`)
+		return bad(`"gates" is the old layout. Checks are now named for the question they answer: customs is security, watertight is tests, criteria is tickets, edgehound is trial, shipshape is kubernetes, clash is together. See "Policy" in the README`)
 	}
 	in := *p
 	in.Checks = nil
@@ -122,6 +122,13 @@ func Parse(b []byte) (*Policy, error) {
 	d.DisallowUnknownFields()
 	if err := d.Decode(&in); err != nil {
 		return bad("%w", err)
+	}
+	if m, old := in.Checks["screens"]; old { // what trial was called when it only covered screens
+		if in.Checks["trial"] != "" {
+			return bad("screens is now called trial; use one of them")
+		}
+		in.Checks["trial"] = m
+		delete(in.Checks, "screens")
 	}
 	for name, m := range in.Checks {
 		if p.Checks[name] == "" {

@@ -8,14 +8,14 @@ Every pull request can be green and `main` can still break: a test that checks n
 
 [![Seven moments from the demo: a betting ad in a children's show, sixteen pull requests that all pass their tests, and the five that can merge](docs/demo-preview.gif)](docs/demo.mp4)
 
-[Watch the demo](docs/demo.mp4), 3 min 37 s, narrated and captioned. It was recorded before the effects check was added, so it shows six questions, not seven.
+[Watch the demo](docs/demo.mp4), 3 min 37 s, narrated and captioned. It was recorded before the effects check was added and when trial was still called screens.
 
 ```
-                          security   tests      effects    tickets    screens    cluster    together
-  ana/live-sport-price    pass       look       look       pass       -          -          pass
-  eve/make-goods          pass       STOP       -          pass       -          -          -
-  noel/fill-kids-slots    pass       pass       look       STOP       -          -          -
-  quinn/campaign-tool     STOP       pass       -          pass       -          -          -
+                          security   tests      effects    trial      tickets    cluster    together
+  ana/live-sport-price    pass       look       look       -          pass       -          pass
+  eve/make-goods          pass       STOP       -          -          pass       -          -
+  noel/fill-kids-slots    pass       pass       look       -          STOP       -          -
+  quinn/campaign-tool     STOP       pass       -          -          pass       -          -
   ...
 
 5 of 16 pull requests can merge now, in this order.
@@ -50,8 +50,8 @@ That is the demo in [`demo/make.sh`](demo/make.sh), a made-up connected-TV ad se
 | security | Is what it brings in safe? |
 | tests | Do its tests prove it works? |
 | effects | What else did it change? |
+| trial | Does it work when it is really run? |
 | tickets | Does it do what was asked, and keep what was promised? |
-| screens | Does it work for someone using it? |
 | cluster | Will the cluster run it? |
 | together | Does it fit with the rest? |
 
@@ -64,6 +64,33 @@ The checks work on one shared case, in this order, and each uses what the ones b
 - **Only sound changes are compared with each other.** Sixteen pull requests make 120 pairs. Eight were sound alone, so 28 were compared.
 - **The merge order catches what pairs cannot.** The bumper, the promo and the end card fit a two-minute break in any pair and overrun it together. Only merging them in turn shows that.
 - **A security fix goes first.** When two changes cannot both go in, the one that gets rid of a serious vulnerability wins.
+
+## What each kind of change has to show
+
+Seaworthy works out what sort of change a pull request is from its files, what is in them, and what depends on them. A pricing helper used by a page and an API is a full stack change, even though it is one small file.
+
+| Kind | Always | And also |
+|---|---|---|
+| Frontend | security, tests, effects | Someone has opened it: a case that looks at the page, or a run by hand |
+| Backend or data | security, tests, effects | If it raises a risky question, such as doing something twice at once or taking a check away, a case that answers it on a running server |
+| Full stack | security, tests, effects | Both. A case that uses the page with the real server behind it covers the two together |
+| Infrastructure | security, tests, effects | Kubernetes files are checked against your versions, and are **not proven** until you say which those are. A Dockerfile or Terraform is listed as not checked, next to the decision, unless a case runs a tool such as `terraform validate` on it |
+| Shared code, documents, tests | security, tests, effects | Nothing more |
+
+**The kind only ever adds.** It can be guessed wrong, so it never excuses a change from security, tests or effects, and tickets apply to all of them when they are on.
+
+## Trial: the old version against the new
+
+A case is a small file in `.exhibit/cases/` that says what was wrong, or missing, and how to measure it. [Exhibit](https://github.com/20041540MichaelKelly/exhibit) starts the old version and the new, runs the same check on both, and keeps the evidence. It counts only if the old version is **wrong in the way described** and the new one is right. `/exhibit:prove-fix` in Claude Code writes one for you.
+
+- **It counts for the ticket.** Give a check `"criterion": "ADS-41.2"` and that criterion is shown, with no Jira edit and no unit test needed.
+- **What was fixed stays fixed.** Once merged, a case is run against every later change that could affect it, as it stands on the base branch. A tidy-up that undoes a fix is told which one.
+- **It asks before it is asked.** With no case, you get the two or three questions this code usually gets wrong, by file and line.
+- **It is run safely.** Not at all if the security check finds the code hostile. No credentials are passed on, a case may not point it at a live site, and it is always this pull request's two versions that are compared, whatever the case says.
+
+`seaworthy plan --out DIR` and `check --out DIR` keep each run in `DIR/evidence`, with a page showing both versions side by side. Passwords and keys are taken out of the text but **not out of pictures**: use Exhibit's `mask` for private data. Checks on a page need Chrome, which GitHub's own runners have. The workflow keeps the evidence for 14 days, for anyone who can read the repository's workflow runs.
+
+A run from your own machine can be used with `--qa`. It has to be about the same commit, and unedited since.
 
 ## What else did it change?
 
@@ -114,7 +141,7 @@ Put a criterion's number in a test's name. Any language will do:
 test('[ADS-41.1] live sport costs 25% more', ...)     def test_ads_41_1_live_sport():     func TestADS_41_1(t *testing.T)
 ```
 
-**For the ticket in hand**, each criterion needs a test that passes now and does not pass without the change. A criterion nobody tested is named. So is a figure in the ticket that appears nowhere in the changed code or its tests, even if the test's name repeats it. A person can also try something by hand and record it, for that commit only.
+**For the ticket in hand**, each criterion needs a test that passes now and does not pass without the change, or a trial that shows the same. A criterion nobody tested is named. So is a figure in the ticket that appears nowhere in the changed code or its tests, even if the test's name repeats it. A person can also try something by hand and record it, for that commit only.
 
 **After the merge, the criterion becomes a promise.** Later pull requests are run against the *original* tests, so editing, moving or replacing a test does not work. Only a new ticket can end a promise, by saying `replaces ADS-12.1`. That puts the decision with whoever owns the ticket, not with a developer or a coding agent.
 
@@ -166,7 +193,7 @@ go build -o seaworthy ./cmd/seaworthy
 demo/run.sh
 ```
 
-It took about three minutes on two cores. The parts it is built from are fetched the first time they are needed. One of them, Watertight, is in a private repository for now, so this needs git access to it. Package data in the demo is a saved copy, so the result is the same every time.
+It took about three minutes on two cores. The parts it is built from are fetched the first time they are needed. Two of them, Watertight and Exhibit, are in private repositories for now, so this needs git access to them. Package data in the demo is a saved copy, so the result is the same every time.
 
 On your own repository, run `seaworthy plan` from the checkout. It judges every local branch, works in a scratch clone and leaves yours alone.
 
@@ -193,7 +220,7 @@ Everything has a default, so an empty file, or none, is already strict. Say only
   "tickets": { "projects": ["ADS"] },
   "kubernetes": { "from": "1.35", "to": "1.36" },
   "vulnerabilities": "high",
-  "checks": { "screens": "block" },
+  "checks": { "effects": "block" },
   "waivers": [
     { "rule": "CVE-2021-44906", "path": "tools/*", "by": "Mia",
       "reason": "only runs on our own machines", "until": "2027-01-31" }
@@ -201,7 +228,9 @@ Everything has a default, so an empty file, or none, is already strict. Say only
 }
 ```
 
-`tickets` and `cluster` need to be told something before they can run, so they stay off until you fill in `tickets` and `kubernetes`. `checks` sets any check to `block`, `warn` or `off`; all block except `screens` and `effects`, which warn. `verify` lists what must pass after each merge, and is found for you in Node, Go and Python projects. `prepare` lists what to run in each fresh checkout before its tests, for files git does not keep, such as `["yarn build:shared", "npx prisma generate"]`. An unknown key is an error, so a typo cannot switch a check off.
+`trial` used to be called `screens`, and the old name still works.
+
+`tickets` and `cluster` need to be told something before they can run, so they stay off until you fill in `tickets` and `kubernetes`. Until then, a change to a Kubernetes file is held as not proven; `"cluster": "off"` turns that off. `checks` sets any check to `block`, `warn` or `off`; all block except `effects`, which warns. `verify` lists what must pass after each merge, and is found for you in Node, Go and Python projects. `prepare` lists what to run in each fresh checkout before its tests, for files git does not keep, such as `["yarn build:shared", "npx prisma generate"]`. An unknown key is an error, so a typo cannot switch a check off.
 
 ## What it does not do
 
@@ -209,6 +238,7 @@ Everything has a default, so an empty file, or none, is already strict. Say only
 - A pass means the evidence held, not that no bug exists.
 - A check that cannot finish is "not proven", never a pass.
 - The order was tested as a sequence. If you merge in another order, plan again.
+- Cases are run on each pull request alone. They are not run again on the merged order.
 - Exploratory testing needs Claude Code and a person, so Seaworthy reads the findings rather than starting a run. If something on screen changed and nobody opened it, the report says so.
 - A function moved to another file, rather than renamed, usually comes out as "cannot tell". Re-export it from the old place for that one pull request.
 - `plan` runs code from open pull requests, with credentials blanked in the environment. That is not a sandbox: use throwaway runners. Pull requests from forks are left out of the plan.
@@ -219,7 +249,8 @@ Everything has a default, so an empty file, or none, is already strict. Say only
 |---|---|---|
 | [Shipshape Customs](https://github.com/20041540MichaelKelly/shipshape-customs) | security: where each package comes from | MIT |
 | Watertight | tests, and what a browser saw | MIT |
-| [Edgehound](https://github.com/20041540MichaelKelly/edgehound) | screens, when someone runs it | MIT |
+| [Exhibit](https://github.com/20041540MichaelKelly/exhibit) | trial: the old version against the new | MIT |
+| [Edgehound](https://github.com/20041540MichaelKelly/edgehound) | trial, when someone explores by hand | MIT |
 | [Shipshape](https://github.com/20041540MichaelKelly/shipshape) | cluster | AGPL-3.0 |
 | [Clash](https://github.com/20041540MichaelKelly/Clash) | together: what each pair does to the other | MIT |
 | [ctx-holder](https://github.com/20041540MichaelKelly/ctx-holder) | the code to read in a brief | MIT |
