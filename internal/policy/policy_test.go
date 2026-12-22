@@ -22,6 +22,7 @@ func TestParseRejectsMistakes(t *testing.T) {
 		"wrong ticket prefix":  `{"tickets":{"projects":["ads-"]}}`,
 		"severity nobody uses": `{"vulnerabilities":"severe"}`,
 		"no time to test":      `{"verifyMinutes":0}`,
+		"empty prepare step":   `{"prepare":[" "]}`,
 		"waiver for ever":      `{"waivers":[{"rule":"CUS401","by":"a","reason":"b"}]}`,
 		"waiver by nobody":     `{"waivers":[{"rule":"CUS401","reason":"b","until":"2027-01-01"}]}`,
 		"waiver bad pattern":   `{"waivers":[{"rule":"C","by":"a","reason":"b","until":"2027-01-01","path":"[x"}]}`,
@@ -58,7 +59,7 @@ func TestFloorOnlyTightens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	org, err := Parse([]byte(`{"checks":{"tests":"warn","together":"warn"},"vulnerabilities":"medium","kubernetes":{"from":"1.35","to":"1.36"},"tickets":{"projects":["ADS"],"strict":true},"verify":["make test"]}`))
+	org, err := Parse([]byte(`{"checks":{"tests":"warn","together":"warn"},"vulnerabilities":"medium","kubernetes":{"from":"1.35","to":"1.36"},"tickets":{"projects":["ADS"],"strict":true},"verify":["make test"],"prepare":["make gen"]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +69,7 @@ func TestFloorOnlyTightens(t *testing.T) {
 			t.Errorf("%s is %s, want %s", c, repo.Mode(c), want)
 		}
 	}
-	if repo.Vulnerabilities != "medium" || repo.Kubernetes.To != "1.36" || !repo.Tickets.Strict || repo.Tickets.Projects[0] != "WEB" || repo.Verify[0] != "make test" {
+	if repo.Vulnerabilities != "medium" || repo.Kubernetes.To != "1.36" || !repo.Tickets.Strict || repo.Tickets.Projects[0] != "WEB" || repo.Verify[0] != "make test" || repo.Prepare[0] != "make gen" {
 		t.Errorf("%+v", repo)
 	}
 	if len(raised) != 3 { // security, cluster and vulnerabilities

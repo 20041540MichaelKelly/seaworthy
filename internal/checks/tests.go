@@ -12,6 +12,7 @@ import (
 
 	"github.com/20041540MichaelKelly/seaworthy/internal/criteria"
 	"github.com/20041540MichaelKelly/seaworthy/internal/model"
+	"github.com/20041540MichaelKelly/seaworthy/internal/policy"
 	"github.com/20041540MichaelKelly/seaworthy/internal/rename"
 )
 
@@ -41,7 +42,7 @@ func prove(c Context) (*proof, error) {
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
-	res, err := run("watertight", c.Repo.Dir, 45*time.Minute, nil, "run", "--base", c.Base, "--head", c.Head, "--out", dir)
+	res, err := run("watertight", c.Repo.Dir, 45*time.Minute, prepareEnv(c.Policy), nil, "run", "--base", c.Base, "--head", c.Head, "--out", dir)
 	if err != nil {
 		return nil, err
 	}
@@ -283,4 +284,12 @@ func plain(e *evidence, r runs, fs []model.Finding) []model.Finding {
 		out = append(out, f)
 	}
 	return out
+}
+
+func prepareEnv(p *policy.Policy) []string {
+	if len(p.Prepare) == 0 {
+		return nil
+	}
+	b, _ := json.Marshal(p.Prepare)
+	return []string{"WATERTIGHT_PREPARE=" + string(b)}
 }

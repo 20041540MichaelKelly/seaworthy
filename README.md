@@ -173,7 +173,7 @@ Everything has a default, so an empty file, or none, is already strict. Say only
 }
 ```
 
-`tickets` and `cluster` need to be told something before they can run, so they stay off until you fill in `tickets` and `kubernetes`. `checks` sets any check to `block`, `warn` or `off`; all block except `screens`, which warns. `verify` lists what must pass after each merge, and is found for you in Node, Go and Python projects. An unknown key is an error, so a typo cannot switch a check off.
+`tickets` and `cluster` need to be told something before they can run, so they stay off until you fill in `tickets` and `kubernetes`. `checks` sets any check to `block`, `warn` or `off`; all block except `screens`, which warns. `verify` lists what must pass after each merge, and is found for you in Node, Go and Python projects. `prepare` lists what to run in each fresh checkout before its tests, for files git does not keep, such as `["yarn build:shared", "npx prisma generate"]`. An unknown key is an error, so a typo cannot switch a check off.
 
 ## What it does not do
 

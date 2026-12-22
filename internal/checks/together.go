@@ -36,7 +36,7 @@ func Together(repo gitx.Repo, base string, names []string, nodeModules string, p
 	}
 	args = append(args, names...)
 	var r struct{ Pairs []pair }
-	res, err := run("clash", repo.Dir, 2*time.Hour, &r, args...)
+	res, err := run("clash", repo.Dir, 2*time.Hour, nil, &r, args...)
 	if err != nil {
 		return nil, 0, err
 	}

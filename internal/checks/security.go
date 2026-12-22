@@ -298,7 +298,7 @@ func packages(c Context) (model.Check, []string, error) {
 			Allowed                                           bool
 		}
 	}
-	res, err := run("customs", wt.Dir, 6*time.Minute, &r, "scan", "--base", c.Base, "--format", "json")
+	res, err := run("customs", wt.Dir, 6*time.Minute, nil, &r, "scan", "--base", c.Base, "--format", "json")
 	if err != nil {
 		return none, nil, err
 	}

@@ -223,12 +223,12 @@ func tail(s string) string {
 
 // run executes a tool and decodes the JSON it prints. A tool that is not there
 // yet is fetched first.
-func run(tool, dir string, limit time.Duration, into any, args ...string) (gitx.Result, error) {
+func run(tool, dir string, limit time.Duration, env []string, into any, args ...string) (gitx.Result, error) {
 	cmd, err := tools.Ready(tool)
 	if err != nil {
 		return gitx.Result{}, err
 	}
-	res, err := gitx.Run(dir, limit, nil, cmd[0], append(cmd[1:], args...)...)
+	res, err := gitx.Run(dir, limit, env, cmd[0], append(cmd[1:], args...)...)
 	if err != nil {
 		return res, err
 	}
