@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 // Command seaworthy answers one question about a repository: which open pull
 // requests can merge right now, in what order, and what is stopping the rest?
 package main
@@ -36,7 +38,7 @@ const help = `seaworthy: which pull requests can merge now, in what order, and w
   seaworthy board  PLAN.json...   one page for one repository, or for all of them
   seaworthy init                  add seaworthy.json and the GitHub workflows to this repo
 
-Used by the workflows: collect, post, setup. Add -h to any command for its flags.
+Used by the workflows: collect, post, setup. seaworthy version says which one this is. Add -h to any command for its flags.
 
 Exit codes for check: 0 ready, 1 blocked, 2 not proven or could not run.
 For scan: 0 nothing serious, 1 something to fix, 2 could not run.
@@ -47,7 +49,7 @@ func main() {
 		fmt.Println(help)
 		return
 	}
-	cmds := map[string]func([]string) (int, error){"setup": setup, "init": initRepo, "check": check, "plan": plan, "brief": briefCmd, "board": board, "collect": collect, "post": post, "tickets": ticketsCmd, "scan": scanCmd}
+	cmds := map[string]func([]string) (int, error){"setup": setup, "init": initRepo, "check": check, "plan": plan, "brief": briefCmd, "board": board, "collect": collect, "post": post, "tickets": ticketsCmd, "scan": scanCmd, "version": versionCmd}
 	f, ok := cmds[os.Args[1]]
 	if !ok {
 		fmt.Fprintf(os.Stderr, "seaworthy: no command called %q\n\n%s\n", os.Args[1], help)

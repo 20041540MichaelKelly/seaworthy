@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 // Package model holds the one vocabulary everything is reported in.
 package model
 

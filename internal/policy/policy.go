@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 // Package policy reads seaworthy.json: one file that says how strict each check
 // is, and which findings have been knowingly accepted. Most of it has a default.
 package policy

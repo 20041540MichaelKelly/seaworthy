@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
 # Builds the made-up repository and works out its plan. Package data is a saved copy,
 # so the result is the same every time. Usage: demo/run.sh [REPO DIR] [OUT DIR]
 set -euo pipefail

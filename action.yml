@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 name: Seaworthy
 description: Which open pull requests can merge now, in what order, and what is stopping the rest.
 

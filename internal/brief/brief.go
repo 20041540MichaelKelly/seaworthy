@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 // Package brief turns a blocked pull request into a task someone, or a coding
 // agent, can start on: what failed, the code that matters, and how to check.
 package brief

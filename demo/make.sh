@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
 # Builds a small, made-up connected-TV ad server with sixteen open branches.
 # Every branch passes its own tests. Usage: demo/make.sh [DIR]
 set -euo pipefail

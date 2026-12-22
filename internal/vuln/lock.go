@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 // Package vuln finds known vulnerabilities in the packages a repository locks,
 // direct and indirect, for npm, Python and Go.
 package vuln

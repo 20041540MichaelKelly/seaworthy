@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 // Package tools installs and locates the tools Seaworthy drives. Each one is
 // pinned to a commit in tools.lock.json and runs as a separate program.
 package tools

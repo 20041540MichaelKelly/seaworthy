@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 package checks
 
 import (

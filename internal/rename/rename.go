@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 // Package rename works out what a change renamed, so a test written before the
 // change can still be run after it. Only names are carried over. What the test
 // checks is never touched.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 // Package planner decides which pull requests can merge now, and proves it.
 package planner
 

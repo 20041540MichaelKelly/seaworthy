@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 // Package criteria reads acceptance criteria from tickets and test results
 // from any runner, so one can be held against the other. No model is involved.
 package criteria

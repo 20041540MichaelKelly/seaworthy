@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 // Package checks answers one question at a time about a pull request. Each
 // answer can draw on several tools and on what the checks before it found, and
 // a problem is reported once, by the check whose question it answers.

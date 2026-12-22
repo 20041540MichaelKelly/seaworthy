@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 // Package gitx runs git. All judging happens in a scratch clone, so the
 // caller's checkout, branches and worktree list are never touched.
 package gitx

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 // Package github does the few API calls the workflows need: list open pull
 // requests, fetch earlier results, and post the plan. Works with GitHub
 // Enterprise Server through GITHUB_API_URL.

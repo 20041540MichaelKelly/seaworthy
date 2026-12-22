@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 // Package render turns a plan into text, Markdown and a self-contained page.
 package render
 
