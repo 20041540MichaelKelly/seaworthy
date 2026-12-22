@@ -177,7 +177,7 @@ Everything has a default, so an empty file, or none, is already strict. Say only
 - The order was tested as a sequence. If you merge in another order, plan again.
 - Exploratory testing needs Claude Code and a person, so Seaworthy reads the findings rather than starting a run. If something on screen changed and nobody opened it, the report says so.
 - A function moved to another file, rather than renamed, usually comes out as "cannot tell". Re-export it from the old place for that one pull request.
-- `plan` runs code from open pull requests, with credentials removed from the environment. That is not a sandbox: use throwaway runners. Pull requests from forks are left out of the plan.
+- `plan` runs code from open pull requests, with credentials blanked in the environment. That is not a sandbox: use throwaway runners. Pull requests from forks are left out of the plan.
 
 ## What it is built from
 
