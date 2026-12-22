@@ -17,6 +17,7 @@ import (
 	"github.com/20041540MichaelKelly/seaworthy/internal/checks"
 	"github.com/20041540MichaelKelly/seaworthy/internal/criteria"
 	"github.com/20041540MichaelKelly/seaworthy/internal/gitx"
+	"github.com/20041540MichaelKelly/seaworthy/internal/memo"
 	"github.com/20041540MichaelKelly/seaworthy/internal/model"
 	"github.com/20041540MichaelKelly/seaworthy/internal/policy"
 	"github.com/20041540MichaelKelly/seaworthy/internal/vuln"
@@ -38,6 +39,8 @@ type Options struct {
 	Workers  int
 	Now      time.Time
 	Log      func(string, ...any)
+	Step     func(pr, check string) // told what is about to run
+	Memo     *memo.Store            // results from earlier runs on this machine, if any
 }
 
 // Session is an opened repository with the policy it will be judged by.
@@ -134,7 +137,22 @@ func (s *Session) Describe(p *model.PR) error {
 }
 
 // Check judges one pull request on its own.
-func (s *Session) Check(p *model.PR) error {
+func (s *Session) Check(p *model.PR) error { return s.check(p, s.Memo) }
+
+// crowded reports whether tests failed. When several pull requests were being
+// judged at once, that can be because two copies wanted the same port.
+func crowded(p *model.PR) bool {
+	for _, c := range p.Checks {
+		for _, f := range c.Findings {
+			if c.Name == "tests" && (f.Rule == "tests" || f.Rule == "test-fails") && f.Level == model.Block {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (s *Session) check(p *model.PR, m *memo.Store) error {
 	mb, err := s.Repo.Git("merge-base", s.BaseSHA, p.Head)
 	if err != nil {
 		return fmt.Errorf("%s shares no history with %s", p.Name, s.Base)
@@ -144,8 +162,13 @@ func (s *Session) Check(p *model.PR) error {
 		return err
 	}
 	defer done()
-	p.Checks = checks.Judge(checks.Context{Repo: repo, Base: mb, Head: p.Head, Policy: s.Policy, QA: s.QA[p.Name], Now: s.Now,
-		About: about(p), Tickets: s.Tickets, Modules: s.modules, Known: s.Known, Shared: &s.shared, Evidence: s.evidence(p.Name)})
+	p.Checks, p.Again = checks.Again(checks.Context{Repo: repo, Base: mb, Head: p.Head, Policy: s.Policy, QA: s.QA[p.Name], Now: s.Now,
+		About: about(p), Tickets: s.Tickets, Modules: s.modules, Known: s.Known, Shared: &s.shared, Evidence: s.evidence(p.Name),
+		Memo: m, Step: func(c string) {
+			if s.Step != nil {
+				s.Step(p.Name, c)
+			}
+		}})
 	p.Settle()
 	return nil
 }
@@ -222,7 +245,14 @@ func (s *Session) Plan() (*model.Plan, error) {
 
 	var wg sync.WaitGroup
 	var mu sync.Mutex
-	errs, sem := make([]error, len(prs)), make(chan struct{}, s.Workers)
+	errs, sem, n := make([]error, len(prs)), make(chan struct{}, s.Workers), 0
+	say := func(i int) {
+		note := ""
+		if prs[i].Again {
+			note = ", unchanged"
+		}
+		s.Log("%-8s %*d/%d  %s%s", word(prs[i].Verdict), len(fmt.Sprint(len(prs))), n, len(prs), prs[i].Name, note)
+	}
 	for i := range prs {
 		wg.Add(1)
 		go func(i int) {
@@ -235,8 +265,9 @@ func (s *Session) Plan() (*model.Plan, error) {
 			}
 			mu.Lock()
 			defer mu.Unlock()
+			n++
 			if errs[i] == nil {
-				s.Log("%-8s %s", word(prs[i].Verdict), prs[i].Name)
+				say(i)
 			}
 		}(i)
 	}
@@ -244,7 +275,24 @@ func (s *Session) Plan() (*model.Plan, error) {
 	if err := errors.Join(errs...); err != nil {
 		return nil, err
 	}
+	for i := range prs {
+		if s.Workers > 1 && !prs[i].Again && crowded(&prs[i]) {
+			s.Log("its tests failed while others ran, so asking again alone: %s", prs[i].Name)
+			if err := s.check(&prs[i], s.Memo.Fresh()); err != nil {
+				return nil, err
+			}
+		}
+	}
 	plan.PRs = prs
+	same := 0
+	for i := range prs {
+		if prs[i].Again {
+			same++
+		}
+	}
+	if same > 0 {
+		plan.Notes = append(plan.Notes, fmt.Sprintf("%d of %d had not changed since an earlier run today, so only security was asked again; --fresh runs everything", same, len(prs)))
+	}
 
 	var ready []string
 	for i := range prs {
@@ -255,7 +303,7 @@ func (s *Session) Plan() (*model.Plan, error) {
 	mode, compared := s.Policy.Mode("together"), true
 	if mode != "off" && len(ready) > 1 {
 		s.Log("comparing %d ready pull requests with each other", len(ready))
-		cs, n, err := checks.Together(s.Repo, "seaworthy-base", ready, s.modules, s.Policy.Projects())
+		cs, n, err := checks.Together(s.Repo, "seaworthy-base", ready, s.modules, s.Policy.Projects(), s.Workers, s.Memo)
 		if err != nil {
 			compared = false
 			plan.Notes = append(plan.Notes, "the pull requests could not be compared with each other: "+err.Error())
@@ -416,11 +464,20 @@ func (s *Session) place(plan *model.Plan, ready []string, compared bool) {
 // stacks finds pull requests built on top of others. One built on a blocked
 // pull request carries that problem with it, so it waits.
 func (s *Session) stacks(plan *model.Plan, slots map[string]*model.Slot) map[string]map[string]bool {
-	out := map[string]map[string]bool{}
+	out, holds := map[string]map[string]bool{}, map[string]map[string]bool{}
+	for i := range plan.PRs { // the commits each one adds, asked for once and not for every pair
+		in := map[string]bool{}
+		if l, err := s.Repo.Git("rev-list", s.BaseSHA+".."+plan.PRs[i].Head); err == nil {
+			for _, c := range strings.Fields(l) {
+				in[c] = true
+			}
+		}
+		holds[plan.PRs[i].Head] = in
+	}
 	for i := range plan.PRs {
 		for j := range plan.PRs {
 			a, b := &plan.PRs[i], &plan.PRs[j]
-			if i == j || a.Head == b.Head || s.Repo.Ancestor(a.Head, s.BaseSHA) || !s.Repo.Ancestor(a.Head, b.Head) {
+			if i == j || a.Head == b.Head || !holds[b.Head][a.Head] {
 				continue
 			}
 			if out[b.Name] == nil {

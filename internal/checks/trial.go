@@ -244,6 +244,10 @@ func (e *evidence) exhibit(file, sha string, earlier bool) (r exhibitRun, dir st
 	if err = write(tmp, over); err != nil {
 		return
 	}
+	if e.Shared != nil {
+		e.Shared.trial.Lock()
+		defer e.Shared.trial.Unlock()
+	}
 	res, err := run("exhibit", e.Repo.Dir, trialTime, nil, nil, args...)
 	if err != nil {
 		return

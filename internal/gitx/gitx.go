@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -121,16 +122,24 @@ func (r Repo) Branch(name, sha string) error {
 	return err
 }
 
+var adding sync.Mutex // git cannot add two worktrees to one repository at once
+
 // Worktree checks a commit out beside the scratch clone.
 func (r Repo) Worktree(sha string) (Repo, func(), error) {
 	d, err := os.MkdirTemp(filepath.Dir(r.Dir), "wt-")
 	if err != nil {
 		return Repo{}, nil, err
 	}
+	adding.Lock()
+	defer adding.Unlock()
 	if _, err := r.Git("worktree", "add", "--detach", "--force", d, sha); err != nil {
 		return Repo{}, nil, err
 	}
-	return Repo{d}, func() { r.Git("worktree", "remove", "--force", d) }, nil
+	return Repo{d}, func() {
+		adding.Lock()
+		defer adding.Unlock()
+		r.Git("worktree", "remove", "--force", d)
+	}, nil
 }
 
 var secretish = regexp.MustCompile(`(?i)(token|secret|password|passwd|credential|api_?key|private_?key)`)

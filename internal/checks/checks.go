@@ -20,6 +20,7 @@ import (
 	"github.com/20041540MichaelKelly/seaworthy/internal/effects"
 	"github.com/20041540MichaelKelly/seaworthy/internal/gitx"
 	"github.com/20041540MichaelKelly/seaworthy/internal/kind"
+	"github.com/20041540MichaelKelly/seaworthy/internal/memo"
 	"github.com/20041540MichaelKelly/seaworthy/internal/model"
 	"github.com/20041540MichaelKelly/seaworthy/internal/policy"
 	"github.com/20041540MichaelKelly/seaworthy/internal/tools"
@@ -42,12 +43,17 @@ type Context struct {
 	Shared  *Shared       // nil means nothing is shared
 
 	Evidence string // where to keep the evidence of a trial, if anywhere
+
+	Memo *memo.Store  // results from earlier runs; nil means there are none
+	Step func(string) // told which check is about to run
 }
 
 // Shared holds work that several pull requests from the same commit repeat.
 type Shared struct {
 	mu   sync.Mutex
 	base map[string]*baseRun
+
+	trial sync.Mutex // one at a time: they watch a real app, and a busy machine changes what they see
 }
 
 type baseRun struct {
@@ -100,23 +106,39 @@ var own = regexp.MustCompile(`^(seaworthy\.json|\.customs\.yml|\.github/workflow
 
 // Judge answers every question the policy asks about one pull request.
 func Judge(c Context) []model.Check {
+	out, _ := Again(c)
+	return out
+}
+
+// Again is Judge, and also says whether the answers are from an earlier run.
+// Security is always asked afresh: a vulnerability can be published while the
+// code stays the same.
+func Again(c Context) (out []model.Check, again bool) {
 	files, err := c.Repo.Changed(c.Base, c.Head)
 	if err != nil {
-		return []model.Check{{Name: "rules", Mode: "block", Status: model.Unknown, Summary: err.Error()}}
+		return []model.Check{{Name: "rules", Mode: "block", Status: model.Unknown, Summary: err.Error()}}, false
 	}
 	e := &evidence{Context: c, files: files}
-	out := []model.Check{rules(files)}
+	out = []model.Check{rules(files)}
 	out[0].Kind = e.kind().Name()
 	if s := e.kind().Say(); s != "" {
 		out[0].Summary = out[0].Kind + " change (" + s + "), " + out[0].Summary
 	} else {
 		out[0].Summary = out[0].Kind + ", " + out[0].Summary
 	}
+	key, fixed := "", len(out)
 	// The order matters: later checks use what earlier ones found.
 	for _, x := range []struct {
 		name string
 		do   func(*evidence) model.Check
 	}{{"security", security}, {"tests", tests}, {"effects", sideEffects}, {"trial", trial}, {"tickets", tickets}, {"cluster", cluster}} {
+		if x.name == "tests" && e.unsafe == "" { // everything before this was asked afresh
+			key, fixed = c.key(), len(out)
+			if old, ok := c.recall(key); ok {
+				out, again = append(out, old...), true
+				break
+			}
+		}
 		mode := c.Policy.Mode(x.name)
 		if mode == "off" {
 			if x.name == "cluster" && c.Policy.Checks["cluster"] != "off" {
@@ -125,6 +147,9 @@ func Judge(c Context) []model.Check {
 				}
 			}
 			continue
+		}
+		if c.Step != nil {
+			c.Step(x.name)
 		}
 		t := time.Now()
 		r := x.do(e)
@@ -139,13 +164,16 @@ func Judge(c Context) []model.Check {
 		r.Decide()
 		out = append(out, r)
 	}
-	out = settleOnce(e, out)
+	if !again {
+		out = settleOnce(e, out)
+		c.remember(key, out[fixed:])
+	}
 	for i := range out {
 		if n := waived(out[i].Findings); n > 0 {
 			out[i].Summary += fmt.Sprintf(" (%d waived)", n)
 		}
 	}
-	return out
+	return out, again
 }
 
 // settleOnce removes a general complaint when another check already explains

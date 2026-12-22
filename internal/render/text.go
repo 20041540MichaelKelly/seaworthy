@@ -150,6 +150,32 @@ func Text(w io.Writer, p *model.Plan, colour bool) {
 	fmt.Fprintln(w)
 }
 
+// Next is the most useful thing to do with a plan, or nothing if there is none.
+func Next(p *model.Plan) string {
+	m, f := p.In(model.Merge), p.In(model.Fix)
+	fix := ""
+	if len(f) > 0 { // the one with least to put right
+		best, few := f[0].Name, 1<<30
+		for _, s := range f {
+			if pr := p.PR(s.Name); pr != nil {
+				if n := len(pr.Problems(model.Block)) + len(pr.Problems(model.Open)); n > 0 && n < few {
+					best, few = s.Name, n
+				}
+			}
+		}
+		fix = "`seaworthy brief " + best + "` writes the task for the one closest to ready"
+	}
+	switch {
+	case len(m) > 0 && fix != "":
+		return "merge " + label(p.PR(m[0].Name)) + ". Then " + fix + "."
+	case len(m) > 0:
+		return "merge " + label(p.PR(m[0].Name)) + "."
+	case fix != "":
+		return fix + "."
+	}
+	return ""
+}
+
 // Columns lists the checks that ran on any pull request, in order.
 func Columns(p *model.Plan) []string {
 	var out []string
@@ -232,6 +258,9 @@ func OneText(w io.Writer, p *model.PR, colour bool) {
 		}
 	}
 	fmt.Fprintf(w, "\n%s\n", k.c("1", Verdict(p)))
+	if p.Again {
+		fmt.Fprintln(w, k.c("2", "Unchanged since an earlier run today, so only security was asked again. --fresh runs everything."))
+	}
 }
 
 func blind(w io.Writer, k paint, bs []string) {

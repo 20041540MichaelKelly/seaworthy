@@ -17,7 +17,7 @@ jobs:
   # Reads the ticket. This is the only job that sees the Jira token, and it never
   # checks out or runs pull request code.
   tickets:
-    if: github.event.pull_request.draft == false
+    if: github.event.pull_request.draft == false && vars.JIRA_BASE_URL != ''
     runs-on: __RUNNER__
     steps:
       - uses: __ACTION__
@@ -37,7 +37,9 @@ jobs:
 
   check:
     needs: tickets
-    if: github.event.pull_request.draft == false
+    # Runs whatever became of the job above: with no Jira it is skipped, and if Jira is
+    # down the tickets are "not proven". A check that is skipped looks like a pass to GitHub.
+    if: ${{ !cancelled() && github.event.pull_request.draft == false }}
     runs-on: __RUNNER__
     timeout-minutes: 60
     steps:

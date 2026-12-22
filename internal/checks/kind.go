@@ -94,7 +94,7 @@ func undeployed(e *evidence) (model.Check, bool) {
 		c.Mode = "block"
 	}
 	if n := len(k.Files[kind.Cluster]); n > 0 {
-		c.Status = model.Unknown
+		c.Status, c.Final = model.Unknown, true
 		c.Summary = "changes " + plural(n, "Kubernetes file") + ", and nobody has said which versions to check; set kubernetes in seaworthy.json"
 	}
 	return c, c.Status == model.Unknown || len(c.Blind) > 0

@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/20041540MichaelKelly/seaworthy/internal/brief"
@@ -22,6 +23,7 @@ import (
 	"github.com/20041540MichaelKelly/seaworthy/internal/criteria"
 	"github.com/20041540MichaelKelly/seaworthy/internal/github"
 	"github.com/20041540MichaelKelly/seaworthy/internal/gitx"
+	"github.com/20041540MichaelKelly/seaworthy/internal/memo"
 	"github.com/20041540MichaelKelly/seaworthy/internal/model"
 	"github.com/20041540MichaelKelly/seaworthy/internal/planner"
 	"github.com/20041540MichaelKelly/seaworthy/internal/policy"
@@ -39,6 +41,9 @@ const help = `seaworthy: which pull requests can merge now, in what order, and w
   seaworthy tickets KEY...        read acceptance criteria from Jira and list what must be shown
   seaworthy board  PLAN.json...   one page for one repository, or for all of them
   seaworthy init                  add seaworthy.json and the GitHub workflows to this repo
+
+Day to day: plan, then brief for a branch that cannot merge, then check once it is fixed.
+Only what has changed since an earlier run today is run again; --fresh runs everything.
 
 Used by the workflows: collect, post, setup. seaworthy version says which one this is. Add -h to any command for its flags.
 
@@ -84,9 +89,17 @@ func setup(args []string) (int, error) {
 		return 2, err
 	}
 	bad := 0
-	for _, n := range tools.Names() {
+	names := tools.Names()
+	errs := make([]error, len(names))
+	var wg sync.WaitGroup
+	for i, n := range names {
+		wg.Add(1)
+		go func() { defer wg.Done(); errs[i] = tools.Install(n) }()
+	}
+	wg.Wait()
+	for i, n := range names {
 		t := tools.Lock()[n]
-		if err := tools.Install(n); err != nil {
+		if err := errs[i]; err != nil {
 			bad++
 			fmt.Printf("  missing  %-11s %v\n", n, err)
 			continue
@@ -102,6 +115,7 @@ func setup(args []string) (int, error) {
 type common struct {
 	dir, base, org, now, tickets string
 	jobs                         int
+	fresh                        bool
 }
 
 func (c *common) add(fs *flag.FlagSet) {
@@ -110,11 +124,15 @@ func (c *common) add(fs *flag.FlagSet) {
 	fs.StringVar(&c.org, "company-policy", "", "policy file every repository must meet or exceed")
 	fs.StringVar(&c.tickets, "tickets", "", "ticket file, from `seaworthy tickets` or your own tracker")
 	fs.StringVar(&c.now, "now", "", "pretend it is this time, RFC 3339 (for repeatable demos)")
-	fs.IntVar(&c.jobs, "j", max(1, runtime.NumCPU()/2), "pull requests to judge at once")
+	fs.IntVar(&c.jobs, "j", min(runtime.NumCPU(), runtime.NumCPU()/2+1), "pull requests to judge at once; use 1 if two copies of your tests cannot run together")
+	fs.BoolVar(&c.fresh, "fresh", false, "run everything, even for what has not changed since an earlier run today")
 }
 
 func (c *common) options() (planner.Options, error) {
-	o := planner.Options{Dir: c.dir, Base: c.base, Workers: c.jobs, Now: time.Now(), QA: map[string]string{}}
+	o := planner.Options{Dir: c.dir, Base: c.base, Workers: c.jobs, Now: time.Now(), QA: map[string]string{}, Memo: memo.Open()}
+	if c.fresh {
+		o.Memo = o.Memo.Fresh()
+	}
 	if c.now != "" {
 		t, err := time.Parse(time.RFC3339, c.now)
 		if err != nil {
@@ -154,9 +172,15 @@ func check(args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
-	if *out != "" {
-		o.Evidence = filepath.Join(*out, "evidence")
+	o.Evidence = filepath.Join(*out, "evidence")
+	if *out == "" {
+		if o.Evidence, err = last(c.dir, "check"); err != nil {
+			return 2, err
+		}
 	}
+	live := follow()
+	o.Step = live.step
+	defer live.end()
 	s, done, err := planner.Open(o)
 	if err != nil {
 		return 2, err
@@ -173,6 +197,7 @@ func check(args []string) (int, error) {
 	if err := s.Check(&pr); err != nil {
 		return 2, err
 	}
+	live.end()
 	render.OneText(os.Stdout, &pr, colour())
 	for _, n := range s.Notes {
 		fmt.Println("Note:", n)
@@ -223,10 +248,16 @@ func plan(args []string) (int, error) {
 		return 2, err
 	}
 	o.First, o.Results, o.Name = first, *results, *name
-	if *out != "" {
-		o.Evidence = filepath.Join(*out, "evidence")
+	shown := *out == "" // where it went is worth saying only when nobody chose the place
+	if shown {
+		if *out, err = last(c.dir, "plan"); err != nil {
+			return 2, err
+		}
 	}
-	o.Log = func(f string, a ...any) { fmt.Fprintf(os.Stderr, "  "+f+"\n", a...) }
+	o.Evidence = filepath.Join(*out, "evidence")
+	live := follow()
+	o.Log, o.Step = live.log, live.step
+	defer live.end()
 	for _, x := range qa {
 		b, d, ok := strings.Cut(x, "=")
 		if !ok {
@@ -267,20 +298,25 @@ func plan(args []string) (int, error) {
 			return 2, err
 		}
 	}
+	live.end()
 	render.Text(os.Stdout, p, colour())
-	if *out != "" {
-		if err := os.MkdirAll(*out, 0o755); err != nil {
-			return 2, err
-		}
-		if err := writeJSON(filepath.Join(*out, "plan.json"), p); err != nil {
-			return 2, err
-		}
-		if err := os.WriteFile(filepath.Join(*out, "plan.md"), []byte(render.Markdown(p)), 0o644); err != nil {
-			return 2, err
-		}
-		if err := writeBoard(filepath.Join(*out, "board.html"), []*model.Plan{p}); err != nil {
-			return 2, err
-		}
+	if err := os.MkdirAll(*out, 0o755); err != nil {
+		return 2, err
+	}
+	if err := writeJSON(filepath.Join(*out, "plan.json"), p); err != nil {
+		return 2, err
+	}
+	if err := os.WriteFile(filepath.Join(*out, "plan.md"), []byte(render.Markdown(p)), 0o644); err != nil {
+		return 2, err
+	}
+	if err := writeBoard(filepath.Join(*out, "board.html"), []*model.Plan{p}); err != nil {
+		return 2, err
+	}
+	if n := render.Next(p); n != "" {
+		fmt.Println("Next:", n)
+	}
+	if shown {
+		fmt.Println("Page:", filepath.Join(*out, "board.html"))
 	}
 	return 0, summary(render.Markdown(p))
 }
@@ -308,7 +344,7 @@ func readPlan(path string) (*model.Plan, error) {
 func briefCmd(args []string) (int, error) {
 	fs := flags("brief")
 	dir := fs.String("repo", ".", "path to the repository")
-	file := fs.String("plan", ".seaworthy/plan.json", "plan to read")
+	file := fs.String("plan", "", "plan to read (default: the last one made here)")
 	budget := fs.Int("budget", 1500, "tokens of code to include")
 	var name string
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -323,9 +359,24 @@ func briefCmd(args []string) (int, error) {
 	if name == "" {
 		return 2, errors.New("name the branch: seaworthy brief BRANCH")
 	}
+	if *file == "" {
+		d, err := lastDir(*dir, "plan")
+		if err != nil {
+			return 2, err
+		}
+		*file = filepath.Join(d, "plan.json")
+		if _, err := os.Stat(*file); err != nil {
+			return 2, errors.New("there is no plan for this repository yet; run: seaworthy plan")
+		}
+	}
 	p, err := readPlan(*file)
 	if err != nil {
 		return 2, err
+	}
+	if pr := p.PR(name); pr != nil { // a brief about code that has since changed would mislead
+		if now, err := (gitx.Repo{Dir: *dir}).Resolve(name); err == nil && now != pr.Head {
+			return 2, fmt.Errorf("%s has moved since that plan was made; run: seaworthy plan (what has not changed is not run again)", name)
+		}
 	}
 	s, err := brief.Write(*dir, p, name, *budget)
 	if err != nil {

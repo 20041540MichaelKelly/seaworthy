@@ -88,7 +88,7 @@ A case is a small file in `.exhibit/cases/` that says what was wrong, or missing
 - **It asks before it is asked.** With no case, you get the two or three questions this code usually gets wrong, by file and line.
 - **It is run safely.** Not at all if the security check finds the code hostile. No credentials are passed on, a case may not point it at a live site, and it is always this pull request's two versions that are compared, whatever the case says.
 
-`seaworthy plan --out DIR` and `check --out DIR` keep each run in `DIR/evidence`, with a page showing both versions side by side. Passwords and keys are taken out of the text but **not out of pictures**: use Exhibit's `mask` for private data. Checks on a page need Chrome, which GitHub's own runners have. The workflow keeps the evidence for 14 days, for anyone who can read the repository's workflow runs.
+`plan` and `check` keep each run, with a page showing both versions side by side. Passwords and keys are taken out of the text but **not out of pictures**: use Exhibit's `mask` for private data. Checks on a page need Chrome, which GitHub's own runners have. The workflow keeps the evidence for 14 days, for anyone who can read the repository's workflow runs.
 
 A run from your own machine can be used with `--qa`. It has to be about the same commit, and unedited since.
 
@@ -193,9 +193,28 @@ go build -o seaworthy ./cmd/seaworthy
 demo/run.sh
 ```
 
-It took about three minutes on two cores. The parts it is built from are fetched the first time they are needed. Two of them, Watertight and Exhibit, are in private repositories for now, so this needs git access to them. Package data in the demo is a saved copy, so the result is the same every time.
+It took under two minutes on two cores. The parts it is built from are fetched the first time they are needed. Two of them, Watertight and Exhibit, are in private repositories for now, so this needs git access to them. Package data in the demo is a saved copy, so the result is the same every time.
 
 On your own repository, run `seaworthy plan` from the checkout. It judges every local branch, works in a scratch clone and leaves yours alone.
+
+### The daily loop
+
+```bash
+seaworthy plan              # every branch: what can merge, and what to do next
+seaworthy brief BRANCH      # the task for one that cannot, for you or a coding agent
+seaworthy check             # the branch you are on, once it is fixed
+```
+
+**Only what moved is run again.** On a two-core machine, the demo's sixteen branches take 1 min 41 s the first time, 29 s when one of them has changed and 13 s when none has. The answer is the same each time.
+
+- An old answer is used only if everything behind it is the same: both commits, the policy, the ticket, the installed packages, the tools and the day. `--fresh` runs everything.
+- **Security is asked again every time.** A vulnerability can be published while your code stands still.
+- Nothing is kept if a check could not be settled, and nothing is kept in CI, where pull request code could plant an answer for a later run to find.
+- Your tests are assumed not to depend on something outside the repository, such as a shared database. If they do, use `--fresh`.
+
+Several branches are judged at once. If tests fail then, they are run again alone before it counts, because two copies of a suite can want the same port. `-j 1` does one at a time.
+
+The page, the plan and the evidence are kept outside your repository, and `plan` prints where. `--out DIR` puts them somewhere else.
 
 ## Use it on GitHub
 

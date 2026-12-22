@@ -9,6 +9,7 @@ import (
 
 	"github.com/20041540MichaelKelly/seaworthy/internal/criteria"
 	"github.com/20041540MichaelKelly/seaworthy/internal/gitx"
+	"github.com/20041540MichaelKelly/seaworthy/internal/memo"
 	"github.com/20041540MichaelKelly/seaworthy/internal/model"
 )
 
@@ -26,26 +27,125 @@ type pair struct {
 
 // Together compares every pair of branches and returns what each pair does to
 // the other, how many pairs were compared, and problems with the base branch.
-func Together(repo gitx.Repo, base string, names []string, nodeModules string, projects []string) ([]model.Conflict, int, error) {
+//
+// Each pair is compared once: only pairs with a branch that has moved, or a
+// base that has, are compared again. Several are compared at once, so a test
+// that failed then is run again with nothing else going on before it counts:
+// two copies of a suite can want the same port.
+func Together(repo gitx.Repo, base string, names []string, nodeModules string, projects []string, at int, kept *memo.Store) ([]model.Conflict, int, error) {
 	if len(names) < 2 {
 		return nil, 0, nil
 	}
-	args := []string{"-repo", ".", "-base", base, "-format", "json"}
-	if nodeModules != "" {
-		args = append(args, "-node-modules", nodeModules)
+	sha := map[string]string{}
+	for _, n := range append([]string{base}, names...) {
+		s, err := repo.SHA("refs/heads/" + n)
+		if err != nil {
+			return nil, 0, err
+		}
+		sha[n] = s
 	}
-	args = append(args, names...)
-	var r struct{ Pairs []pair }
-	res, err := run("clash", repo.Dir, 2*time.Hour, nil, &r, args...)
-	if err != nil {
-		return nil, 0, err
+	compare := func(at int, focus string, names ...string) ([]pair, error) {
+		args := []string{"-repo", ".", "-base", base, "-format", "json", "-j", fmt.Sprint(max(1, at))}
+		if nodeModules != "" {
+			args = append(args, "-node-modules", nodeModules)
+		}
+		if focus != "" {
+			args = append(args, "-focus", focus)
+		}
+		var r struct{ Pairs []pair }
+		res, err := run("clash", repo.Dir, 2*time.Hour, nil, &r, append(args, names...)...)
+		if err == nil && res.Code > 1 {
+			err = fmt.Errorf("clash stopped with code %d: %s", res.Code, tail(res.Err))
+		}
+		return r.Pairs, err
 	}
-	if res.Code > 1 {
-		return nil, 0, fmt.Errorf("clash stopped with code %d: %s", res.Code, tail(res.Err))
+	// What is kept for a pair holds each branch's comparison with the base too.
+	key := func(a, b string) string {
+		return kept.Key("pair", sha[base], a, sha[a], b, sha[b], memo.Packages(nodeModules))
 	}
+	var pairs []pair
+	todo := map[string][]string{} // who each branch has yet to be compared with
+	left := 0
+	for i, a := range names {
+		for _, b := range names[i+1:] {
+			var old []pair
+			if kept.Get(key(a, b), &old) {
+				pairs = append(pairs, old...)
+				continue
+			}
+			todo[a], todo[b] = append(todo[a], b), append(todo[b], a)
+			left++
+		}
+	}
+	fresh := func(ps []pair, err error) error {
+		if err != nil {
+			return err
+		}
+		if at > 1 {
+			for i, p := range ps {
+				if !p.failed() || p.WithBase {
+					continue
+				}
+				alone, err := compare(1, p.Left, p.Left, p.Right)
+				if err != nil {
+					return err
+				}
+				for _, q := range alone {
+					if q.between(p.Left, p.Right) {
+						ps[i] = q
+					}
+				}
+			}
+		}
+		pairs = append(pairs, ps...)
+		for i, p := range ps {
+			if p.WithBase || p.Status == "unchecked" {
+				continue
+			}
+			keep := []pair{ps[i]}
+			for _, q := range ps {
+				if q.WithBase && (q.has(p.Left) || q.has(p.Right)) {
+					keep = append(keep, q)
+				}
+			}
+			kept.Put(key(p.Left, p.Right), keep, nil)
+			kept.Put(key(p.Right, p.Left), keep, nil)
+		}
+		return nil
+	}
+	if left == len(names)*(len(names)-1)/2 {
+		if err := fresh(compare(at, "", names...)); err != nil {
+			return nil, 0, err
+		}
+		left = 0
+	}
+	for left > 0 { // the branch with most left to compare goes first
+		most := names[0]
+		for _, n := range names {
+			if len(todo[n]) > len(todo[most]) {
+				most = n
+			}
+		}
+		with := todo[most]
+		if err := fresh(compare(at, most, append([]string{most}, with...)...)); err != nil {
+			return nil, 0, err
+		}
+		left -= len(with)
+		delete(todo, most)
+		for _, n := range with {
+			todo[n] = without(todo[n], most)
+		}
+	}
+
 	var out []model.Conflict
-	seen := map[string]bool{}
-	for _, p := range r.Pairs {
+	seen, based := map[string]bool{}, map[string]bool{}
+	for _, p := range pairs {
+		if p.WithBase { // it comes with every pair that has the branch in it
+			if based[p.Left+"\x00"+p.Right] {
+				continue
+			}
+			based[p.Left+"\x00"+p.Right] = true
+		}
 		if !p.WithBase {
 			seen[p.Left+"\x00"+p.Right] = true
 		}
@@ -62,6 +162,28 @@ func Together(repo gitx.Repo, base string, names []string, nodeModules string, p
 		}
 	}
 	return out, len(seen), nil
+}
+
+func without(xs []string, x string) (out []string) {
+	for _, y := range xs {
+		if y != x {
+			out = append(out, y)
+		}
+	}
+	return
+}
+
+func (p pair) has(n string) bool        { return p.Left == n || p.Right == n }
+func (p pair) between(a, b string) bool { return !p.WithBase && p.has(a) && p.has(b) }
+
+// failed reports whether a test run had a say in the result.
+func (p pair) failed() bool {
+	for _, f := range p.Findings {
+		if f.Layer == "tests" || f.Layer == "build" {
+			return true
+		}
+	}
+	return false
 }
 
 func translate(p pair, projects []string) *model.Conflict {

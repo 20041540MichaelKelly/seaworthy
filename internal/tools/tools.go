@@ -49,7 +49,8 @@ func Names() []string {
 	return out
 }
 
-func home() string {
+// Home is where Seaworthy keeps what it can fetch or work out again.
+func Home() string {
 	if d := os.Getenv("SEAWORTHY_HOME"); d != "" {
 		return d
 	}
@@ -61,7 +62,7 @@ func home() string {
 }
 
 func dirFor(name string) string {
-	return filepath.Join(home(), "tools", name+"-"+Lock()[name].Commit[:12])
+	return filepath.Join(Home(), "tools", name+"-"+Lock()[name].Commit[:12])
 }
 
 // Command returns the argv prefix that runs a tool. SEAWORTHY_<TOOL> overrides
@@ -87,7 +88,7 @@ func Command(name string) ([]string, error) {
 	return []string{p}, nil
 }
 
-var fetching sync.Mutex
+var fetching sync.Map // one lock for each tool
 
 // Ready returns the command for a tool, fetching it first if this is the first
 // time it is needed. An override that points nowhere is an error, not a cue to fetch.
@@ -96,13 +97,17 @@ func Ready(name string) ([]string, error) {
 	if err == nil || override(name) != "" {
 		return cmd, err
 	}
-	fetching.Lock()
-	defer fetching.Unlock()
+	l, _ := fetching.LoadOrStore(name, &sync.Mutex{})
+	l.(*sync.Mutex).Lock()
+	defer l.(*sync.Mutex).Unlock()
 	if err := Install(name); err != nil {
 		return nil, err
 	}
 	return Command(name)
 }
+
+// Overridden says whether a tool of your own is used in place of the pinned one.
+func Overridden(name string) bool { return override(name) != "" }
 
 func override(name string) string {
 	return os.Getenv("SEAWORTHY_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_")))

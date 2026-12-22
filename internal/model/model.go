@@ -57,6 +57,9 @@ type Check struct {
 	// Security only.
 	Cures []string `json:"cures,omitempty"` // serious known problems this change gets rid of
 
+	// Set when it is not proven, and asking again would give the same answer.
+	Final bool `json:"-"`
+
 	// What this check could not see.
 	Blind []string `json:"blind,omitempty"`
 
@@ -113,6 +116,7 @@ type PR struct {
 	Opened  time.Time `json:"opened"`
 	Verdict Status    `json:"verdict"`
 	Checks  []Check   `json:"checks"`
+	Again   bool      `json:"again,omitempty"` // unchanged since an earlier run, so only security was looked up again
 }
 
 // Report is what `check` writes for one pull request.
