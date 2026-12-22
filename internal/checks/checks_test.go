@@ -135,8 +135,12 @@ func TestTrialReadsAnExploratoryRun(t *testing.T) {
 
 func TestTogetherReportMustCoverEveryPair(t *testing.T) {
 	stub(t, "CLASH", `echo '{"pairs":[{"left":"a","right":"b","status":"clean"}]}'`)
-	if _, _, err := Together(gitx.Repo{Dir: t.TempDir()}, "main", []string{"a", "b", "c"}, "", nil); err == nil {
-		t.Error("two missing pairs went unnoticed")
+	r, sha := history(t, map[string]string{"x": "1"})
+	for _, n := range []string{"main", "a", "b", "c"} {
+		r.Branch(n, sha[0])
+	}
+	if _, _, err := Together(r, "main", []string{"a", "b", "c"}, "", nil, 1, nil); err == nil || !strings.Contains(err.Error(), "did not report") {
+		t.Errorf("two missing pairs went unnoticed: %v", err)
 	}
 }
 

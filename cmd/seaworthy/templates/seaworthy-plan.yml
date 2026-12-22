@@ -18,6 +18,8 @@ concurrency:
 
 jobs:
   collect:
+    # A run that was overtaken by a newer push, or skipped for a draft, has nothing to add.
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion != 'cancelled' && github.event.workflow_run.conclusion != 'skipped')
     runs-on: __RUNNER__
     permissions: { contents: read, pull-requests: read, actions: read }
     steps:

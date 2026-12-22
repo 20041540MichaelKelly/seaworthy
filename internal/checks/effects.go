@@ -3,6 +3,7 @@
 package checks
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -21,6 +22,8 @@ import (
 // ---- Effects: what else did it change? ----
 
 const mostFiles = 400
+
+var errUnreached = errors.New("no test reaches the code it edits or anything that uses it")
 
 var (
 	prose  = regexp.MustCompile(`(?i)\.(md|mdx|txt|png|jpe?g|gif|svg|ico|webp|mp4|pdf|woff2?|snap)$|(^|/)(LICENSE|CODEOWNERS|\.gitignore|\.editorconfig)$|^\.github/|^seaworthy\.json$`)
@@ -74,7 +77,7 @@ func sideEffects(e *evidence) model.Check {
 	}
 	before, after, moves, err := e.compare(c, files, tests)
 	if err != nil {
-		out.Status, out.Summary = model.Unknown, err.Error()
+		out.Status, out.Summary, out.Final = model.Unknown, err.Error(), errors.Is(err, errUnreached)
 		return out
 	}
 	e.moves = moves
@@ -101,7 +104,8 @@ func sideEffects(e *evidence) model.Check {
 	}
 	switch {
 	case n == 0:
-		out.Status, out.Summary = model.Unknown, "no test reaches the code it edits or anything that uses it"
+		out.Final = true
+		out.Status, out.Summary = model.Unknown, errUnreached.Error()
 	case len(far) == 0:
 		out.Summary = "watched " + plural(n, "function") + " in " + plural(len(files), "file") + ", and nothing else moved"
 	case len(far) == 1:
@@ -332,7 +336,7 @@ func (e *evidence) compare(c *effects.Change, files [][2]string, tests map[strin
 		}
 	}
 	if sides[0].firstTest == "" && sides[1].firstTest == "" {
-		return nil, nil, nil, fmt.Errorf("no test reaches the code it edits or anything that uses it")
+		return nil, nil, nil, errUnreached
 	}
 	prepared := map[*side]bool{}
 	run := func(s *side) (*effects.Record, error) {

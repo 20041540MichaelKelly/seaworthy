@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/20041540MichaelKelly/seaworthy/internal/criteria"
+	"github.com/20041540MichaelKelly/seaworthy/internal/memo"
 	"github.com/20041540MichaelKelly/seaworthy/internal/model"
 	"github.com/20041540MichaelKelly/seaworthy/internal/policy"
 	"github.com/20041540MichaelKelly/seaworthy/internal/vuln"
@@ -369,4 +370,60 @@ func TestASecurityFixGoesFirst(t *testing.T) {
 	p := r.plan(func(o *Options) { o.Known = cure{} })
 	r.expect(p, "a2", model.Merge, "")
 	r.expect(p, "a1", model.Hold, "a2")
+}
+
+func TestOnlyWhatMovedIsJudgedAgain(t *testing.T) {
+	r := newRepo(t, basic)
+	r.branch("main", "a", "a.txt")
+	r.branch("main", "b", "b.txt")
+	m := memo.At(t.TempDir(), "m")
+	keep := func(o *Options) { o.Memo = m }
+	again := func(p *model.Plan) (out string) {
+		for _, x := range p.PRs {
+			if x.Again {
+				out += x.Name
+			}
+		}
+		return
+	}
+	first := r.plan(keep)
+	if s := again(first); s != "" {
+		t.Errorf("first time, and %s came from somewhere", s)
+	}
+	p := r.plan(keep)
+	if s := again(p); s != "ab" || !strings.Contains(strings.Join(p.Notes, " "), "2 of 2 had not changed") {
+		t.Errorf("nothing moved, but only %q was reused: %v", s, p.Notes)
+	}
+	for _, n := range []string{"a", "b"} {
+		r.expect(p, n, model.Merge, "")
+	}
+	r.git("checkout", "-q", "b")
+	r.write("bad", "x")
+	r.commit("b goes bad")
+	r.git("checkout", "-q", "main")
+	p = r.plan(keep)
+	if s := again(p); s != "a" {
+		t.Errorf("b moved, and %q was reused", s)
+	}
+	r.expect(p, "b", model.Fix, "made-up")
+}
+
+// Two copies of a suite can want the same port. One that fails while others
+// run is asked again on its own before it counts.
+func TestAFailureInACrowdIsCheckedAlone(t *testing.T) {
+	r := newRepo(t, basic)
+	n := filepath.Join(t.TempDir(), "n")
+	p := filepath.Join(t.TempDir(), "w")
+	os.WriteFile(p, []byte(`#!/bin/sh
+while [ $# -gt 0 ]; do [ "$1" = --out ] && out=$2; [ "$1" = --head ] && h=$2; shift; done
+echo x >> "`+n+`-$h"
+if [ $(wc -l < "`+n+`-$h") = 1 ]; then echo '{"verdict":"fail","gates":[{"id":"tests","title":"Tests","status":"fail","summary":"1 problem","failures":[{"what":"port in use"}]}]}' > "$out/report.json"
+else echo '{"verdict":"pass","gates":[{"id":"tests","title":"Tests","status":"pass","summary":"ok"}]}' > "$out/report.json"; fi
+`), 0o755)
+	t.Setenv("SEAWORTHY_WATERTIGHT", p)
+	r.branch("main", "a", "a.txt")
+	r.expect(r.plan(), "a", model.Merge, "")
+	os.RemoveAll(filepath.Dir(n))
+	os.MkdirAll(filepath.Dir(n), 0o755)
+	r.expect(r.plan(func(o *Options) { o.Workers = 1 }), "a", model.Fix, "port in use") // it was alone already
 }
