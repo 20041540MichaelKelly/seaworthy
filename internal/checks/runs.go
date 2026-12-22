@@ -1,0 +1,385 @@
+package checks
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/20041540MichaelKelly/seaworthy/internal/criteria"
+	"github.com/20041540MichaelKelly/seaworthy/internal/gitx"
+	"github.com/20041540MichaelKelly/seaworthy/internal/policy"
+	"github.com/20041540MichaelKelly/seaworthy/internal/rename"
+)
+
+// ---- What the tests say, before and after ----
+
+var testFile = regexp.MustCompile(`(?i)(\.(test|spec|cy)\.[cm]?[jt]sx?$|_test\.(go|py|rb|exs|dart)$|_spec\.rb$|(^|/)test_[^/]+\.py$|(^|/)conftest\.py$|(^|/)(__tests__|__mocks__|__snapshots__|tests?|spec|e2e|cypress|testdata|fixtures)/|Tests?\.(java|kt|scala|cs|php|swift)$|\.feature$)`)
+
+var source = regexp.MustCompile(`\.([cm]?[jt]sx?|py|go)$`)
+
+// runs is each test's outcome on the old code, on the new code, and for the
+// tests as they were before this change, on the new code. Only names and
+// imports are updated in those: what they expect is never touched.
+type runs struct {
+	before, after []criteria.Case
+
+	original []criteria.Case     // outcome of the tests as they were
+	carried  map[string]bool     // test files that were put back as they were
+	renamed  []rename.Rename     // names followed from old to new
+	moved    map[string]string   // files followed from old place to new
+	lost     []string            // names the old tests use that have no clear successor
+	mentions map[string][]string // renamed and lost names, by the test file that uses them
+}
+
+// tested works the runs out once for all checks on this pull request.
+func (e *evidence) tested() (runs, error) {
+	if !e.ran {
+		e.ran = true
+		e.runs, e.runErr = e.work()
+	}
+	return e.runs, e.runErr
+}
+
+func (e *evidence) work() (r runs, err error) {
+	if e.Policy.Results == nil {
+		return r, errors.New("no way to read each test's result; set results in " + policy.File)
+	}
+	if r.before, err = e.Shared.onBase(e.Base, func() ([]criteria.Case, error) { return e.on(e.Base, nil) }); err != nil {
+		return r, fmt.Errorf("on the base branch: %w", err)
+	}
+	if r.after, err = e.on(e.Head, nil); err != nil {
+		return r, err
+	}
+	over := e.originals(&r)
+	r.original = r.after
+	if len(over) > 0 {
+		if r.original, err = e.on(e.Head, over); err != nil {
+			return r, fmt.Errorf("with the original tests: %w", err)
+		}
+	}
+	return r, nil
+}
+
+// originals finds the tests this change could have altered or cut off from the
+// code, and returns them as they were, able to find the code again.
+func (e *evidence) originals(r *runs) map[string][]byte {
+	status, _ := e.Repo.Git("diff", "--name-status", "-M50%", "-z", e.Base+"..."+e.Head)
+	r.moved, r.carried, r.mentions = map[string]string{}, map[string]bool{}, map[string][]string{}
+	gone, movedTests := map[string]bool{}, map[string]string{}
+	f := strings.Split(status, "\x00")
+	var changed []rename.File
+	add := func(old, now string) {
+		if !source.MatchString(old + now) { // neither side is source
+			return
+		}
+		x := rename.File{OldPath: old, Path: now}
+		if b, ok := e.Repo.Show(e.Base, old); ok && old != "" {
+			x.Before = string(b)
+		}
+		if b, ok := e.Repo.Show(e.Head, now); ok && now != "" {
+			x.After = string(b)
+		}
+		changed = append(changed, x)
+	}
+	for i := 0; i+1 < len(f); {
+		switch f[i][:min(1, len(f[i]))] {
+		case "R", "C":
+			if i+2 >= len(f) {
+				i = len(f)
+				continue
+			}
+			old, now := f[i+1], f[i+2]
+			if f[i][0] == 'R' {
+				gone[old] = true
+				if testFile.MatchString(old) {
+					movedTests[old] = now
+				} else {
+					r.moved[old] = now
+				}
+			}
+			add(old, now)
+			i += 3
+		case "D":
+			gone[f[i+1]] = true
+			add(f[i+1], f[i+1])
+			i += 2
+		default:
+			add(f[i+1], f[i+1])
+			i += 2
+		}
+	}
+
+	// Every test file on the base branch, because a rename can break one the change never touched.
+	list, _ := e.Repo.Git("ls-tree", "-r", "-z", "--name-only", e.Base)
+	tests := map[string]string{}
+	for _, p := range strings.Split(list, "\x00") {
+		if testFile.MatchString(p) && source.MatchString(p) {
+			if b, ok := e.Repo.Show(e.Base, p); ok && len(b) < 1<<20 {
+				tests[p] = string(b)
+			}
+		}
+	}
+	var code, edited []rename.File
+	for _, x := range changed {
+		if testFile.MatchString(x.OldPath) || testFile.MatchString(x.Path) {
+			edited = append(edited, x)
+		} else {
+			code = append(code, x)
+		}
+	}
+	r.renamed, r.lost = rename.Find(rename.Sources{Changed: code, Tests: tests, Edited: edited, Callers: func(name string) []rename.File {
+		out, _ := e.Repo.Git("grep", "-l", "-z", "-w", "-F", "-e", name, e.Base, "--")
+		var fs []rename.File
+		for _, p := range strings.Split(out, "\x00") {
+			p = strings.TrimPrefix(p, e.Base+":")
+			if p == "" || testFile.MatchString(p) || !source.MatchString(p) {
+				continue
+			}
+			x := rename.File{Path: p, OldPath: p}
+			if n := r.moved[p]; n != "" {
+				x.Path = n
+			}
+			if b, ok := e.Repo.Show(e.Head, x.Path); ok {
+				x.After = string(b)
+			}
+			fs = append(fs, x)
+		}
+		return fs
+	}})
+
+	over := map[string][]byte{}
+	touched := map[string]bool{}
+	for _, p := range e.files {
+		touched[p] = true
+	}
+	for p, text := range tests {
+		now := rename.Carry(p, text, r.renamed, r.moved)
+		for _, n := range append(append([]string(nil), r.lost...), olds(r.renamed)...) {
+			if rename.Uses(text, n) {
+				r.mentions[p] = append(r.mentions[p], n)
+			}
+		}
+		if !touched[p] && now == text {
+			continue
+		}
+		if at := movedTests[p]; at != "" { // put it back, and take the edited copy away
+			over[at] = nil
+		}
+		over[p], r.carried[p] = []byte(now), true
+	}
+	if len(over) == 0 {
+		return nil
+	}
+	// A new test may carry a promise's number and say something softer. It has
+	// no say in whether the promise holds.
+	projects := e.Policy.Projects()
+	promised := map[string]bool{}
+	for _, t := range tests {
+		for _, id := range criteria.IDs(t, projects) {
+			promised[id] = true
+		}
+	}
+	for _, p := range e.files {
+		if tests[p] != "" || !testFile.MatchString(p) {
+			continue
+		}
+		b, ok := e.Repo.Show(e.Head, p)
+		for _, id := range criteria.IDs(string(b), projects) {
+			if ok && promised[id] {
+				over[p] = nil
+			}
+		}
+	}
+	return over
+}
+
+func olds(rs []rename.Rename) (out []string) {
+	for _, r := range rs {
+		out = append(out, r.Old)
+	}
+	return
+}
+
+// on runs the tests on a commit, after laying other versions of files over it.
+func (c Context) on(sha string, over map[string][]byte) ([]criteria.Case, error) {
+	wt, done, err := c.Repo.Worktree(sha)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	if err := write(wt.Dir, over); err != nil {
+		return nil, err
+	}
+	if err := Prepare(wt.Dir, c.Modules, c.Policy); err != nil {
+		return nil, err
+	}
+	return results(wt.Dir, *c.Policy.Results, c.limit())
+}
+
+// Prepare gives a checkout its Node packages. It borrows the ones already
+// installed when they are for the same versions, and fetches them otherwise.
+func Prepare(dir, modules string, p *policy.Policy) error {
+	at := func(root string) func(string) ([]byte, bool) {
+		return func(f string) ([]byte, bool) { b, err := os.ReadFile(filepath.Join(root, f)); return b, err == nil }
+	}
+	there := filepath.Join(dir, "node_modules")
+	if st, err := os.Lstat(there); err == nil && st.Mode()&os.ModeSymlink != 0 {
+		os.Remove(there) // borrowed for the merge before this one
+	}
+	same := modules != ""
+	for _, f := range []string{"package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock"} {
+		if modules == "" {
+			break
+		}
+		a, _ := at(dir)(f)
+		b, _ := at(filepath.Dir(modules))(f)
+		same = same && bytes.Equal(a, b)
+	}
+	if modules != "" && (same || !p.Auto) {
+		os.Symlink(modules, there)
+		return nil
+	}
+	if !p.Auto {
+		return nil
+	}
+	cmd := policy.Install(at(dir))
+	if cmd == "" {
+		return nil
+	}
+	res, err := gitx.Run(dir, time.Duration(max(1, p.Minutes))*time.Minute, []string{"CI=true"}, "sh", "-c", cmd)
+	if err == nil && (res.Code != 0 || res.TimedOut) {
+		err = fmt.Errorf("its packages could not be installed: `%s` ended with code %d: %s", cmd, res.Code, tail(res.Err))
+	}
+	return err
+}
+
+// results runs the project's tests in dir and reads each one's outcome.
+func results(dir string, g policy.Results, limit time.Duration) ([]criteria.Case, error) {
+	found := func() []string {
+		m, _ := filepath.Glob(filepath.Join(dir, g.File))
+		return m
+	}
+	if g.File != "" { // a report committed to the repository is not a result
+		for _, f := range found() {
+			os.Remove(f)
+		}
+	}
+	res, err := gitx.Run(dir, limit, []string{"CI=true"}, "sh", "-c", g.Run)
+	if err != nil {
+		return nil, err
+	}
+	if res.TimedOut {
+		return nil, fmt.Errorf("the tests did not finish within %s", limit)
+	}
+	if g.File == "" {
+		cs, err := criteria.Parse([]byte(res.Out))
+		if err != nil {
+			err = fmt.Errorf("%w (the command ended with code %d: %s)", err, res.Code, tail(res.Err))
+		}
+		return cs, err
+	}
+	var out []criteria.Case
+	fs := found()
+	if len(fs) == 0 {
+		return nil, fmt.Errorf("no report at %s (the command ended with code %d: %s)", g.File, res.Code, tail(res.Err))
+	}
+	for _, f := range fs {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return nil, err
+		}
+		cs, err := criteria.Parse(b)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", filepath.Base(f), err)
+		}
+		out = append(out, cs...)
+	}
+	return out, nil
+}
+
+// Failing lists the promises that no longer hold in dir, in words.
+func Failing(dir string, p *policy.Policy) []string {
+	if len(p.Projects()) == 0 || p.Results == nil {
+		return nil
+	}
+	cs, err := results(dir, *p.Results, time.Duration(max(1, p.Minutes))*time.Minute)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, c := range cs {
+		if ids := criteria.IDs(c.Name, p.Projects()); c.State == "fail" && len(ids) > 0 {
+			out = append(out, ids[0]+" stops being true: "+said(c.Name))
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// said turns a test name into the promise it makes.
+func said(name string) string {
+	s := criteria.Plain(name)
+	s = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(s), "test "))
+	return strings.TrimSpace(strings.ReplaceAll(s, "_", " "))
+}
+
+// upset is one old test that passed before and does not pass now.
+type upset struct {
+	name, why string
+	unsure    bool // it could not find the code, so it says nothing either way
+}
+
+// upsets takes the tests as they were, and lists those that no longer pass.
+func (r runs) upsets() (out []upset) {
+	now := map[string]criteria.Case{}
+	for _, c := range r.original {
+		if old, dup := now[c.Name]; !dup || old.State != "fail" {
+			now[c.Name] = c
+		}
+	}
+	seen := map[string]bool{}
+	for _, b := range r.before {
+		c, ran := now[b.Name]
+		if b.State != "pass" || seen[b.Name] || ran && c.State == "pass" {
+			continue
+		}
+		seen[b.Name] = true
+		out = append(out, upset{b.Name, c.Why, !ran || c.State == "skip" || missing.MatchString(c.Why)})
+	}
+	return
+}
+
+// missing is what a runner says when a test cannot find the code it is about.
+var missing = regexp.MustCompile(`(?i)(is not a function|is not defined|is not a constructor|does not provide an export|cannot find module|has no attribute|cannot import name|no module named|undefined: |NameError|ImportError|ModuleNotFound|AttributeError)`)
+
+// lostIn names what a test file needs and can no longer find.
+func (r runs) lostIn(file string) string {
+	var out []string
+	for _, n := range r.mentions[file] {
+		for _, l := range r.lost {
+			if n == l {
+				out = append(out, "`"+n+"`")
+			}
+		}
+	}
+	return strings.Join(out, " and ")
+}
+
+// followed says which names and files the original tests were pointed at.
+func (r runs) followed(file string) string {
+	var out []string
+	for _, x := range r.renamed {
+		for _, n := range r.mentions[file] {
+			if n == x.Old {
+				out = append(out, "`"+x.Old+"` is now `"+x.New+"`")
+			}
+		}
+	}
+	return strings.Join(out, " and ")
+}

@@ -1,24 +1,20 @@
-package gates
+package checks
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/20041540MichaelKelly/seaworthy/internal/criteria"
 	"github.com/20041540MichaelKelly/seaworthy/internal/gitx"
 	"github.com/20041540MichaelKelly/seaworthy/internal/model"
-	"github.com/20041540MichaelKelly/seaworthy/internal/policy"
+	"github.com/20041540MichaelKelly/seaworthy/internal/rename"
 )
 
-// ---- Criteria: does it do what the ticket asked, and keep what was promised? ----
-
-var testFile = regexp.MustCompile(`(?i)(\.(test|spec|cy)\.[cm]?[jt]sx?$|_test\.(go|py|rb|exs|dart)$|_spec\.rb$|(^|/)test_[^/]+\.py$|(^|/)conftest\.py$|(^|/)(__tests__|__mocks__|__snapshots__|tests?|spec|e2e|cypress|testdata|fixtures)/|Tests?\.(java|kt|scala|cs|php|swift)$|\.feature$)`)
+// ---- Tickets: does it do what was asked, and keep what was promised? ----
 
 // Mentioned finds the tickets a pull request names, in its branch, title and commits.
 func Mentioned(repo gitx.Repo, base, head, about string, projects []string) criteria.Named {
@@ -26,119 +22,18 @@ func Mentioned(repo gitx.Repo, base, head, about string, projects []string) crit
 	return criteria.Mentions(about+"\n"+log, projects)
 }
 
-// results runs the project's tests in dir and reads each one's outcome.
-func results(dir, modules string, g policy.Gate, limit time.Duration) ([]criteria.Case, error) {
-	if g.Run == "" {
-		return nil, errors.New("no run command in " + policy.File)
-	}
-	if modules != "" {
-		os.Symlink(modules, filepath.Join(dir, "node_modules"))
-	}
-	found := func() []string {
-		m, _ := filepath.Glob(filepath.Join(dir, g.Report))
-		return m
-	}
-	if g.Report != "" { // a report committed to the repository is not a result
-		for _, f := range found() {
-			os.Remove(f)
-		}
-	}
-	res, err := gitx.Run(dir, limit, []string{"CI=true"}, "sh", "-c", g.Run)
-	if err != nil {
-		return nil, err
-	}
-	if res.TimedOut {
-		return nil, fmt.Errorf("the tests did not finish within %s", limit)
-	}
-	if g.Report == "" {
-		cs, err := criteria.Parse([]byte(res.Out))
-		if err != nil {
-			err = fmt.Errorf("%w (the command ended with code %d: %s)", err, res.Code, tail(res.Err))
-		}
-		return cs, err
-	}
-	var out []criteria.Case
-	fs := found()
-	if len(fs) == 0 {
-		return nil, fmt.Errorf("no report at %s (the command ended with code %d: %s)", g.Report, res.Code, tail(res.Err))
-	}
-	for _, f := range fs {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			return nil, err
-		}
-		cs, err := criteria.Parse(b)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", filepath.Base(f), err)
-		}
-		out = append(out, cs...)
-	}
-	return out, nil
-}
-
-// Failing lists tests tagged with a criterion that fail in dir, in words.
-func Failing(dir, modules string, p *policy.Policy) []string {
-	g := p.Gates["criteria"]
-	if g.Mode == "off" || g.Run == "" {
-		return nil
-	}
-	cs, err := results(dir, modules, g, time.Duration(p.Minutes)*time.Minute)
-	if err != nil {
-		return nil
-	}
-	var out []string
-	for _, c := range cs {
-		if ids := criteria.IDs(c.Name, g.Projects); c.State == "fail" && len(ids) > 0 {
-			out = append(out, ids[0]+" ("+said(c.Name)+")")
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
-// said turns a test name into the promise it makes.
-func said(name string) string {
-	s := criteria.Plain(name)
-	s = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(s), "test "))
-	return strings.ReplaceAll(s, "_", " ")
-}
-
-type judge struct {
-	Context
-	g     policy.Gate
-	limit time.Duration
-}
-
-// on runs the tests on a commit, after laying other versions of files over it.
-func (j judge) on(sha string, over map[string]string) (map[string]criteria.Outcome, error) {
-	wt, done, err := j.Repo.Worktree(sha)
-	if err != nil {
-		return nil, err
-	}
-	defer done()
-	for f, from := range over {
-		p := filepath.Join(wt.Dir, f)
-		b, ok := j.Repo.Show(from, f)
-		if !ok {
-			os.Remove(p)
-			continue
-		}
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			return nil, err
-		}
-		if err := os.WriteFile(p, b, 0o644); err != nil {
-			return nil, err
-		}
-	}
-	cs, err := results(wt.Dir, j.Modules, j.g, j.limit)
-	return criteria.ByCriterion(cs, j.g.Projects), err
-}
-
-func judgeCriteria(c Context, g policy.Gate) model.Gate {
-	j := judge{c, g, time.Duration(c.Policy.Minutes) * time.Minute}
+func tickets(e *evidence) model.Check {
+	c, g := e.Context, e.Policy.Tickets
 	named := Mentioned(c.Repo, c.Base, c.Head, c.About, g.Projects)
 	asked, absent, unknown := named.Claims(c.Tickets)
-	out := model.Gate{Basis: named.Basis(c.Tickets)}
+	out := model.Check{Basis: named.Basis(c.Tickets)}
+	stop := func(format string, a ...any) model.Check {
+		out.Status, out.Summary = model.Unknown, fmt.Sprintf(format, a...)
+		return out
+	}
+	if e.unsafe != "" {
+		return stop("not run, because %s", e.unsafe)
+	}
 	add := func(rule string, lv model.Level, file, title, detail, fix string) {
 		out.Findings = append(out.Findings, model.Finding{Rule: rule, Level: lv, File: file, Title: title, Detail: detail, Fix: fix})
 	}
@@ -146,19 +41,13 @@ func judgeCriteria(c Context, g policy.Gate) model.Gate {
 	if g.Strict {
 		doubt = model.Block
 	}
-
-	files, err := c.Repo.Changed(c.Base, c.Head)
+	r, err := e.tested()
 	if err != nil {
-		return failed("%v", err)
+		return stop("%v", err)
 	}
-	before, err := j.on(c.Base, nil)
-	if err != nil {
-		return failed("on the base branch: %v", err)
-	}
-	after, err := j.on(c.Head, nil)
-	if err != nil {
-		return failed("%v", err)
-	}
+	files := e.files
+	before, after := criteria.ByCriterion(r.before, g.Projects), criteria.ByCriterion(r.after, g.Projects)
+	held := criteria.ByCriterion(r.original, g.Projects)
 
 	// 1. Promises already on the base branch. They are checked with the tests as
 	// they were before this change, so editing a test cannot hide a break.
@@ -168,20 +57,9 @@ func judgeCriteria(c Context, g policy.Gate) model.Gate {
 			freed[id] = a.ID
 		}
 	}
-	where, old := c.promises(g.Projects)
-	touched := map[string]string{}
-	for _, f := range files {
-		if old[f] {
-			touched[f] = c.Base
-		}
-	}
-	held := after
-	if len(touched) > 0 {
-		if held, err = j.on(c.Head, touched); err != nil {
-			return failed("with the original tests: %v", err)
-		}
-	}
-	broke := 0
+	where, guard := c.promises(c.Base, g.Projects)
+	_, guards := c.promises(c.Head, g.Projects)
+	broke, unsure := 0, 0
 	for _, id := range keys(before) {
 		if !before[id].OK() {
 			continue // it was not holding before either
@@ -193,20 +71,47 @@ func judgeCriteria(c Context, g policy.Gate) model.Gate {
 		if by := freed[id]; by != "" {
 			continue // the ticket itself says this one is replaced
 		}
+		file, o := where[id], held[id]
 		switch {
-		case !held[id].OK():
-			p.State, broke = model.Broken, broke+1
-			d := "Its test passed before this change and fails after it."
-			if _, edited := touched[where[id]]; edited {
-				d = "This change also edits the test that guards it. The original test fails on the new code."
+		case !o.OK() && (!o.Any() || o.Fail == 0 || missing.MatchString(o.Why)):
+			p.State, unsure = model.Unsure, unsure+1
+			d := "Its original test cannot find the code it was about."
+			if l := r.lostIn(file); l != "" {
+				d = "Its original test uses " + l + ", which is gone, and nothing clearly took its place."
 			}
-			add("promise-broken", model.Block, where[id], "Breaks a promise already made, "+id+": "+p.Text, d,
-				"Keep the promise. If the business has changed its mind, the new ticket has to say so: \"replaces "+id+"\".")
-		case !after[id].Any():
+			add("promise-unsure", model.Open, file, "Cannot tell whether "+id+" still holds: "+p.Text, d,
+				"Keep the old name as an alias, or do the rename in a pull request of its own.")
+		case !o.OK():
 			p.State, broke = model.Broken, broke+1
-			add("promise-dropped", model.Block, where[id], "Removes the only test that guards "+id+": "+p.Text, "The code still keeps the promise today, but nothing would notice if it stopped.", "Put the test back.")
+			d := "Its test passed before this change and fails after it"
+			if r.carried[file] {
+				d = "This change also edits the test that guards it. The original test fails on the new code"
+				if b, _ := c.Repo.Show(c.Head, file); string(b) == guard[file] {
+					d = "The original test fails on the new code"
+				}
+				if f := r.followed(file); f != "" {
+					d += ", even after allowing for the rename (" + f + ")"
+				}
+			}
+			if o.Why != "" {
+				d += ": " + o.Why
+			}
+			d += "."
+			if x := e.proof.about(guard[file]); x != "" {
+				d += " For example, " + x
+			}
+			add("promise-broken", model.Block, file, "Breaks a promise already made, "+id+": "+p.Text, d,
+				"Keep the promise. If the business has changed its mind, the new ticket has to say so: \"replaces "+id+"\".")
+		case file != "" && !tagged(guards, id, g.Projects) || file == "" && !after[id].Any():
+			p.State, broke = model.Broken, broke+1
+			add("promise-dropped", model.Block, file, "Removes the only test that guards "+id+": "+p.Text, "The code still keeps the promise today, but nothing would notice if it stopped.", "Put the test back.")
+		case r.carried[file] && guards[file] != guard[file] && !guarded(rename.Carry(file, guard[file], r.renamed, r.moved), guards, id, g.Projects):
+			add("promise-retested", model.Warn, file, "Rewrites the test that guards "+id+": "+p.Text, "The promise holds today. From now on it would be checked by the new wording.", "Check that the new test still asks for as much as the old one.")
 		}
 		out.Kept = append(out.Kept, p)
+	}
+	for _, f := range e.proof.findings("tickets") {
+		out.Findings = append(out.Findings, f)
 	}
 
 	// 2. What this ticket asked for.
@@ -220,7 +125,7 @@ func judgeCriteria(c Context, g policy.Gate) model.Gate {
 	for _, id := range unknown {
 		add("not-on-ticket", model.Block, "", id+" is not on the ticket", "The pull request says it delivers "+id+", and the ticket has no such criterion.", "Correct the number, or add the criterion to the ticket.")
 	}
-	if len(named.Keys) == 0 && g.Ticket {
+	if len(named.Keys) == 0 && g.Needed {
 		add("no-ticket", model.Block, "", "This pull request names no ticket", "", "Put the ticket in the branch name or title, for example "+g.Projects[0]+"-123.")
 	}
 	for _, k := range named.Keys {
@@ -229,16 +134,24 @@ func judgeCriteria(c Context, g policy.Gate) model.Gate {
 		}
 	}
 	if len(asked) > 0 {
-		over := map[string]string{}
+		over, back, home := map[string][]byte{}, []rename.Rename{}, map[string]string{}
+		for _, x := range r.renamed { // so a new name alone does not make a test look new
+			back = append(back, rename.Rename{Old: x.New, New: x.Old})
+		}
+		for old, now := range r.moved {
+			home[now] = old
+		}
 		for _, f := range files {
 			if testFile.MatchString(f) {
-				over[f] = c.Head
+				if b, ok := c.Repo.Show(c.Head, f); ok {
+					over[f] = []byte(rename.Carry(f, string(b), back, home))
+				} else {
+					over[f] = nil
+				}
 			}
 		}
-		without, err := j.on(c.Base, over) // the new tests, without the change
-		if err != nil {
-			without = map[string]criteria.Outcome{} // they cannot even load without it
-		}
+		cs, _ := c.on(c.Base, over) // the new tests, without the change; an error means they cannot even load
+		without := criteria.ByCriterion(cs, g.Projects)
 		code := c.changedText(files)
 		hand := byHand(c.QA, c.Head)
 		for _, a := range asked {
@@ -247,7 +160,7 @@ func judgeCriteria(c Context, g policy.Gate) model.Gate {
 			switch {
 			case o.Fail > 0:
 				cl.State = model.Broken
-				add("criterion-fails", model.Block, "", a.ID+" is not met: "+a.Text, "Its test fails.", "Fix the code. If the ticket is wrong, change the ticket.")
+				add("criterion-fails", model.Block, "", a.ID+" is not met: "+a.Text, strings.TrimSpace("Its test fails. "+o.Why), "Fix the code. If the ticket is wrong, change the ticket.")
 			case !o.OK() && hand[a.ID]:
 				cl.State = model.ByHand
 			case !o.OK():
@@ -290,10 +203,10 @@ func judgeCriteria(c Context, g policy.Gate) model.Gate {
 	}
 	var say []string
 	if len(out.Claims) > 0 {
-		say = append(say, fmt.Sprintf("%d of %s shown", n, strings.Replace(plural(len(out.Claims), "criterion"), "criterions", "criteria", 1)))
+		say = append(say, fmt.Sprintf("%d of %s shown", n, plural(len(out.Claims), "criterion")))
 	}
 	if len(out.Kept) > 0 {
-		say = append(say, fmt.Sprintf("%d of %s kept", len(out.Kept)-broke, plural(len(out.Kept), "earlier promise")))
+		say = append(say, fmt.Sprintf("%d of %s kept", len(out.Kept)-broke-unsure, plural(len(out.Kept), "earlier promise")))
 	}
 	if len(named.Keys) == 0 {
 		say = append(say, "names no ticket")
@@ -305,7 +218,7 @@ func judgeCriteria(c Context, g policy.Gate) model.Gate {
 	return out
 }
 
-func keys(m map[string]criteria.Outcome) []string {
+func keys[T any](m map[string]T) []string {
 	var out []string
 	for k := range m {
 		out = append(out, k)
@@ -326,27 +239,72 @@ func (c Context) criterion(id string) string {
 	return ""
 }
 
-// promises finds the base branch's tagged tests: criterion to file, and the
-// set of files that hold any.
-func (c Context) promises(projects []string) (map[string]string, map[string]bool) {
-	where, files := map[string]string{}, map[string]bool{}
-	list, _ := c.Repo.Git("ls-tree", "-r", "-z", "--name-only", c.Base)
+// promises finds a commit's tagged tests: criterion to file, and the text of
+// every file that holds any.
+func (c Context) promises(sha string, projects []string) (where, files map[string]string) {
+	where, files = map[string]string{}, map[string]string{}
+	list, _ := c.Repo.Git("ls-tree", "-r", "-z", "--name-only", sha)
 	for _, f := range strings.Split(list, "\x00") {
 		if !testFile.MatchString(f) {
 			continue
 		}
-		b, ok := c.Repo.Show(c.Base, f)
+		b, ok := c.Repo.Show(sha, f)
 		if !ok || len(b) > 1<<20 {
 			continue
 		}
 		for _, id := range criteria.IDs(string(b), projects) {
-			files[f] = true
+			files[f] = string(b)
 			if where[id] == "" {
 				where[id] = f
 			}
 		}
 	}
-	return where, files
+	return
+}
+
+func tagged(files map[string]string, id string, projects []string) bool {
+	for _, t := range files {
+		for _, x := range criteria.IDs(t, projects) {
+			if x == id {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+var testStart = regexp.MustCompile(`^\s*(test|it|describe|specify)\b|^\s*(async\s+)?def\s+test|^func\s+Test|^\s*@(Test|pytest)`)
+
+// passage is the text of the test tagged with id: from its first line to the next test.
+func passage(text, id string, projects []string) string {
+	var out []string
+	in := false
+	for _, l := range strings.Split(text, "\n") {
+		mine := false
+		for _, x := range criteria.IDs(l, projects) {
+			mine = mine || x == id
+		}
+		if in && !mine && testStart.MatchString(l) {
+			break
+		}
+		if in = in || mine; in {
+			if l = strings.TrimSpace(l); l != "" {
+				out = append(out, l)
+			}
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+// guarded reports whether a promise's test still reads as it did.
+func guarded(was string, files map[string]string, id string, projects []string) bool {
+	want := passage(was, id, projects)
+	for _, t := range files {
+		if passage(t, id, projects) == want {
+			return true
+		}
+	}
+	return false
 }
 
 func (c Context) changedText(files []string) string {

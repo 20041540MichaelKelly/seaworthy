@@ -17,7 +17,7 @@ func claimed(plan *model.Plan) {
 	by := map[string]string{}
 	for i := range plan.PRs {
 		p := &plan.PRs[i]
-		g := p.Gate("criteria")
+		g := p.Check("tickets")
 		if g == nil {
 			continue
 		}
@@ -36,7 +36,7 @@ func claimed(plan *model.Plan) {
 // tickets says, for every ticket named by an open pull request, what the plan
 // would finish and what would still be open.
 func (s *Session) tickets(plan *model.Plan) {
-	open, kept, broken := map[string]string{}, map[string]bool{}, map[string]string{}
+	open, kept, broken, unsure := map[string]string{}, map[string]bool{}, map[string]string{}, map[string]string{}
 	state := map[string]model.Claim{}
 	named := map[string]bool{}
 	better := func(p string, c model.Claim) bool { // prefer the pull request that gets furthest
@@ -45,7 +45,7 @@ func (s *Session) tickets(plan *model.Plan) {
 	}
 	for i := range plan.PRs {
 		p := &plan.PRs[i]
-		g := p.Gate("criteria")
+		g := p.Check("tickets")
 		if g == nil {
 			continue
 		}
@@ -61,6 +61,10 @@ func (s *Session) tickets(plan *model.Plan) {
 			if c.State == model.Broken {
 				key, _, _ := strings.Cut(c.ID, ".")
 				named[key], broken[c.ID] = true, p.Name
+			}
+			if c.State == model.Unsure {
+				key, _, _ := strings.Cut(c.ID, ".")
+				named[key], unsure[c.ID] = true, p.Name
 			}
 		}
 	}
@@ -81,6 +85,8 @@ func (s *Session) tickets(plan *model.Plan) {
 			switch {
 			case broken[c.ID] != "":
 				l.PR, l.Done, l.State = broken[c.ID], true, "kept today; this pull request would break it"
+			case unsure[c.ID] != "":
+				l.PR, l.Done, l.State = unsure[c.ID], true, "kept today; nothing shows this pull request keeps it"
 			case l.PR != "":
 				l.Done, l.State = progress(plan, l.PR, state[c.ID])
 			case kept[c.ID]:

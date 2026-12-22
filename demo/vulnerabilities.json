@@ -1,0 +1,13 @@
+{
+  "npm/minimist@1.2.5": [
+    {
+      "id": "CVE-2021-44906",
+      "others": [
+        "GHSA-xvch-5gv4-984h"
+      ],
+      "summary": "Prototype pollution in minimist",
+      "severity": "critical",
+      "fixed": "1.2.6"
+    }
+  ]
+}

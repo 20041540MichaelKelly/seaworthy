@@ -1,4 +1,4 @@
-package gates
+package checks
 
 import (
 	"os"
@@ -36,6 +36,10 @@ func history(t *testing.T, steps ...map[string]string) (gitx.Repo, []string) {
 	for _, s := range steps {
 		for p, body := range s {
 			p = filepath.Join(dir, p)
+			if body == "\x00" {
+				os.Remove(p)
+				continue
+			}
 			os.MkdirAll(filepath.Dir(p), 0o755)
 			os.WriteFile(p, []byte(body), 0o644)
 		}
@@ -51,17 +55,17 @@ func history(t *testing.T, steps ...map[string]string) (gitx.Repo, []string) {
 	return r, shas
 }
 
-func TestShipshapeOnlyBlamesWhatIsNew(t *testing.T) {
+func TestClusterOnlyBlamesWhatIsNew(t *testing.T) {
 	// Reports one blocker for every line saying "old" in the manifest.
 	stub(t, "SHIPSHAPE", `n=$(grep -c old k8s/a.yaml); s=
 printf '{"summary":{"scanned":1},"findings":['
 while [ $n -gt 0 ]; do printf '%s{"status":"blocker","label":"Breaks at v1.36","rule":"r","kind":"Pod","name":"a","apiVersion":"v0","file":"k8s/a.yaml","line":1}' "$s"; s=,; n=$((n-1)); done
 echo ']}'`)
 	r, c := history(t, map[string]string{"k8s/a.yaml": "old\n", "b.txt": "1"}, map[string]string{"k8s/a.yaml": "old\n#\n"}, map[string]string{"k8s/a.yaml": "old\nold\n"}, map[string]string{"b.txt": "2"})
-	pol := policy.Gate{Mode: "block", Current: "1.35", Target: "1.36", Paths: []string{"k8s"}}
-	judge := func(base, head string) model.Gate {
+	pol := &policy.Policy{Kubernetes: &policy.Kubernetes{From: "1.35", To: "1.36", Paths: []string{"k8s"}}}
+	judge := func(base, head string) model.Check {
 		files, _ := r.Changed(base, head)
-		g := shipshape(Context{Repo: r, Base: base, Head: head}, pol, files)
+		g := cluster(&evidence{Context: Context{Repo: r, Base: base, Head: head, Policy: pol}, files: files})
 		g.Mode = "block"
 		g.Decide()
 		return g
@@ -80,7 +84,7 @@ echo ']}'`)
 func TestCustomsReadsItsSettingsFromTheBase(t *testing.T) {
 	stub(t, "CUSTOMS", `grep -q strict .customs.yml && echo '{"findings":[]}' || echo '{"findings":[{"rule":"R","severity":"block","title":"settings were loosened"}]}'`)
 	r, c := history(t, map[string]string{".customs.yml": "strict"}, map[string]string{".customs.yml": "allow everything"})
-	if g := customs(Context{Repo: r, Base: c[0], Head: c[1]}, policy.Gate{}); len(g.Findings) != 0 {
+	if g := security(&evidence{Context: Context{Repo: r, Base: c[0], Head: c[1], Policy: policy.Default()}}); len(g.Findings) != 0 {
 		t.Errorf("%+v", g)
 	}
 }
@@ -89,17 +93,17 @@ func TestToolTroubleIsNeverAPass(t *testing.T) {
 	r, c := history(t, map[string]string{"a": "1"}, map[string]string{"a": "2"})
 	for name, body := range map[string]string{"crash": "echo oh no >&2; exit 3", "garbage": "echo hello", "error code with JSON": `echo '{"findings":[]}'; exit 2`} {
 		stub(t, "CUSTOMS", body)
-		if g := customs(Context{Repo: r, Base: c[0], Head: c[1]}, policy.Gate{}); g.Status != model.Unknown {
+		if g := security(&evidence{Context: Context{Repo: r, Base: c[0], Head: c[1], Policy: policy.Default()}}); g.Status != model.Unknown {
 			t.Errorf("%s: %+v", name, g)
 		}
 	}
 	stub(t, "WATERTIGHT", "exit 0") // finishes happily, writes nothing
-	if g := watertight(Context{Repo: r, Base: c[0], Head: c[1]}); g.Status != model.Unknown {
+	if g := tests(&evidence{Context: Context{Repo: r, Base: c[0], Head: c[1], Policy: policy.Default()}}); g.Status != model.Unknown {
 		t.Errorf("no report: %+v", g)
 	}
 }
 
-func TestEdgehound(t *testing.T) {
+func TestScreens(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "findings.md"), []byte(`# Findings
 ### F-001: Booking - double charge when pay is clicked twice
@@ -111,7 +115,7 @@ func TestEdgehound(t *testing.T) {
 ### F-003: Refund - no way to test it here
 - Status: BLOCKED
 `), 0o644)
-	g := edgehound(Context{QA: dir})
+	g := screens(&evidence{Context: Context{QA: dir}})
 	var got []string
 	for _, f := range g.Findings {
 		got = append(got, f.Rule+" "+string(f.Level))
@@ -119,28 +123,28 @@ func TestEdgehound(t *testing.T) {
 	if s := strings.Join(got, ", "); s != "F-001 block, F-002 warn, F-003 info" {
 		t.Error(s)
 	}
-	if g := edgehound(Context{}); g.Status != model.Skipped {
+	if g := screens(&evidence{}); g.Status != model.Skipped {
 		t.Error("a run that never happened was not marked as skipped")
 	}
-	if g := edgehound(Context{QA: "/nowhere"}); g.Status != model.Unknown {
+	if g := screens(&evidence{Context: Context{QA: "/nowhere"}}); g.Status != model.Unknown {
 		t.Error("an unreadable run was not marked as unknown")
 	}
 }
 
-func TestClashReportMustCoverEveryPair(t *testing.T) {
+func TestTogetherReportMustCoverEveryPair(t *testing.T) {
 	stub(t, "CLASH", `echo '{"pairs":[{"left":"a","right":"b","status":"clean"}]}'`)
-	if _, _, err := Clash(gitx.Repo{Dir: t.TempDir()}, "main", []string{"a", "b", "c"}, "", nil); err == nil {
+	if _, _, err := Together(gitx.Repo{Dir: t.TempDir()}, "main", []string{"a", "b", "c"}, "", nil); err == nil {
 		t.Error("two missing pairs went unnoticed")
 	}
 }
 
 func TestTranslate(t *testing.T) {
 	for status, hard := range map[string]bool{"build-conflict": true, "git-conflict": true, "something-new": true, "needs-review": false, "unchecked": false} {
-		if c := translate(pair{Left: "a", Right: "b", Status: status}); c == nil || c.Hard != hard {
+		if c := translate(pair{Left: "a", Right: "b", Status: status}, nil); c == nil || c.Hard != hard {
 			t.Errorf("%s: %+v", status, c)
 		}
 	}
-	if c := translate(pair{Status: "clean"}); c != nil {
+	if c := translate(pair{Status: "clean"}, nil); c != nil {
 		t.Errorf("clean: %+v", c)
 	}
 }

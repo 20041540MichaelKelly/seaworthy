@@ -18,8 +18,8 @@ func (p paint) c(code, s string) string {
 	return "\x1b[" + code + "m" + s + "\x1b[0m"
 }
 
-var mark = map[model.Status]string{model.Pass: "pass", model.Warned: "look", model.Blocked: "STOP", model.Unknown: "????", model.Skipped: "-"}
-var hue = map[model.Status]string{model.Pass: "32", model.Warned: "33", model.Blocked: "1;31", model.Unknown: "35", model.Skipped: "2"}
+var mark = map[model.Status]string{model.Pass: "pass", model.Warned: "look", model.Blocked: "STOP", model.Unknown: "????", model.Skipped: "-", model.Waiting: "wait"}
+var hue = map[model.Status]string{model.Pass: "32", model.Warned: "33", model.Blocked: "1;31", model.Unknown: "35", model.Skipped: "2", model.Waiting: "33"}
 
 // Headline is the plan in one sentence.
 func Headline(p *model.Plan) string {
@@ -48,7 +48,7 @@ func Proof(p *model.Plan) string {
 	}
 	t := fmt.Sprintf("Tested: merged one after another onto %s, running %s after each. Every step passed.", p.Base, strings.Join(p.Verify, " and "))
 	if p.Pairs > 1 {
-		t += fmt.Sprintf(" Before that, Clash compared %d pairs.", p.Pairs)
+		t += fmt.Sprintf(" Before that, %d pairs were compared.", p.Pairs)
 	}
 	return t
 }
@@ -74,32 +74,18 @@ func Text(w io.Writer, p *model.Plan, colour bool) {
 	for i := range p.PRs {
 		wide = max(wide, len([]rune(label(&p.PRs[i]))))
 	}
-	var names []string
-	seen := map[string]bool{}
-	for _, pr := range p.PRs {
-		for _, g := range pr.Gates {
-			if !seen[g.Name] && g.Name != "policy" {
-				seen[g.Name] = true
-				names = append(names, g.Name)
-			}
-		}
-	}
+	names := Columns(p)
 	fmt.Fprintf(w, "\n  %s", pad("", wide))
 	for _, n := range names {
-		fmt.Fprintf(w, "  %s", k.c("2", pad(n, 10)))
+		fmt.Fprintf(w, "  %s", k.c("2", pad(n, 9)))
 	}
 	fmt.Fprintln(w)
 	for i := range p.PRs {
 		pr := &p.PRs[i]
 		fmt.Fprintf(w, "  %s", pad(label(pr), wide))
 		for _, n := range names {
-			st := model.Skipped
-			for _, g := range pr.Gates {
-				if g.Name == n {
-					st = g.Status
-				}
-			}
-			fmt.Fprintf(w, "  %s", k.c(hue[st], pad(mark[st], 10)))
+			st := Cell(p, pr, n).Status
+			fmt.Fprintf(w, "  %s", k.c(hue[st], pad(mark[st], 9)))
 		}
 		fmt.Fprintln(w)
 	}
@@ -158,6 +144,44 @@ func Text(w io.Writer, p *model.Plan, colour bool) {
 	fmt.Fprintln(w)
 }
 
+// Columns lists the checks that ran on any pull request, in order.
+func Columns(p *model.Plan) []string {
+	var out []string
+	for _, q := range model.Questions {
+		on := q.Name == "together" && len(p.PRs) > 1
+		for i := range p.PRs {
+			on = on || p.PRs[i].Check(q.Name) != nil
+		}
+		if on {
+			out = append(out, q.Name)
+		}
+	}
+	return out
+}
+
+// Cell is one check on one pull request. "Together" is settled by the plan
+// itself, once every pull request has been judged alone.
+func Cell(p *model.Plan, pr *model.PR, name string) model.Check {
+	if name == "together" {
+		c := model.Check{Name: name, Status: model.Skipped, Summary: "not compared until it is sound on its own"}
+		if s := p.Slot(pr.Name); s != nil && pr.Ready() {
+			switch {
+			case s.Place == model.Merge:
+				c.Status, c.Summary = model.Pass, s.Proof
+			case s.Place == model.Hold:
+				c.Status, c.Summary = model.Waiting, waits(p, *s)
+			default:
+				c.Status, c.Summary = model.Blocked, s.Reason
+			}
+		}
+		return c
+	}
+	if c := pr.Check(name); c != nil {
+		return *c
+	}
+	return model.Check{Name: name, Status: model.Skipped, Summary: "off"}
+}
+
 func waits(p *model.Plan, s model.Slot) string {
 	if s.WaitFor == "" {
 		return s.Reason
@@ -173,17 +197,17 @@ func waits(p *model.Plan, s model.Slot) string {
 func OneText(w io.Writer, p *model.PR, colour bool) {
 	k := paint{colour}
 	fmt.Fprintln(w)
-	for _, g := range p.Gates {
+	for _, g := range p.Checks {
 		fmt.Fprintf(w, "  %s  %s %s\n", k.c(hue[g.Status], pad(mark[g.Status], 4)), pad(g.Name, 11), g.Summary)
 	}
-	for _, lv := range []model.Level{model.Block, model.Warn} {
+	for _, lv := range []model.Level{model.Block, model.Open, model.Warn} {
 		fs := p.Problems(lv)
 		if len(fs) == 0 {
 			continue
 		}
-		fmt.Fprintf(w, "\n%s\n", k.c("1", map[model.Level]string{model.Block: "Must be fixed", model.Warn: "For a person to look at"}[lv]))
+		fmt.Fprintf(w, "\n%s\n", k.c("1", map[model.Level]string{model.Block: "Must be fixed", model.Open: "Not proven", model.Warn: "For a person to look at"}[lv]))
 		for _, f := range fs {
-			fmt.Fprintf(w, "  %s %s\n", k.c("2", f.Gate), f.Title)
+			fmt.Fprintf(w, "  %s %s\n", k.c("2", f.Check), f.Title)
 			if f.File != "" {
 				fmt.Fprintf(w, "      at   %s\n", at(f))
 			}
@@ -211,6 +235,9 @@ func Verdict(p *model.PR) string {
 			return "Blocked: 1 thing must be fixed."
 		}
 		return fmt.Sprintf("Blocked: %d things must be fixed.", n)
+	}
+	if n := len(p.Problems(model.Open)); n > 0 {
+		return "Not proven: something could not be settled either way."
 	}
 	return "Not proven: a check could not finish."
 }

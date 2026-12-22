@@ -14,6 +14,7 @@ import (
 type Case struct {
 	Name  string
 	State string // pass, fail or skip
+	Why   string // for a failure, what the runner said, in a line
 }
 
 // Parse reads JUnit XML, which nearly every test runner can write, or the
@@ -61,6 +62,15 @@ func junit(b []byte) ([]Case, error) {
 			case "failure", "error":
 				if cur != nil {
 					cur.State = "fail"
+					if cur.Why = gist(attr("message")); cur.Why == "" {
+						if t, err := d.Token(); err == nil { // the text inside
+							if x, ok := t.(xml.CharData); ok {
+								cur.Why = gist(string(x))
+							} else if _, ok := t.(xml.EndElement); ok {
+								depth--
+							}
+						}
+					}
 				}
 			case "skipped":
 				if cur != nil && cur.State == "pass" {
@@ -87,17 +97,34 @@ func junit(b []byte) ([]Case, error) {
 	return nil, errors.New("the test report is cut short")
 }
 
+// gist squeezes a failure message into one short line.
+func gist(s string) string {
+	s = strings.Join(strings.Fields(strings.TrimPrefix(strings.TrimSpace(s), "Expected values to be strictly equal:")), " ")
+	if r := []rune(s); len(r) > 160 {
+		s = string(r[:159]) + "…"
+	}
+	return s
+}
+
 func gotest(b []byte) ([]Case, error) {
 	var out []Case
+	said := map[string]string{}
 	sc := bufio.NewScanner(bytes.NewReader(b))
 	sc.Buffer(nil, 16<<20)
 	for sc.Scan() {
-		var e struct{ Action, Test string }
+		var e struct{ Action, Test, Output string }
 		if json.Unmarshal(sc.Bytes(), &e) != nil || e.Test == "" {
 			continue
 		}
+		if o := strings.TrimSpace(e.Output); e.Action == "output" && o != "" && !strings.HasPrefix(o, "---") && !strings.HasPrefix(o, "===") {
+			said[e.Test] = o
+		}
 		if e.Action == "pass" || e.Action == "fail" || e.Action == "skip" {
-			out = append(out, Case{Name: e.Test, State: e.Action})
+			c := Case{Name: e.Test, State: e.Action}
+			if e.Action == "fail" {
+				c.Why = gist(said[e.Test])
+			}
+			out = append(out, c)
 		}
 	}
 	return out, sc.Err()
@@ -107,6 +134,7 @@ func gotest(b []byte) ([]Case, error) {
 type Outcome struct {
 	Pass, Fail, Skip int
 	Names            []string
+	Why              string // what the first failure said
 }
 
 // OK means there is a test, and nothing tagged with this criterion failed.
@@ -126,6 +154,9 @@ func ByCriterion(cs []Case, projects []string) map[string]Outcome {
 				o.Pass++
 			case "fail":
 				o.Fail++
+				if o.Why == "" {
+					o.Why = c.Why
+				}
 			default:
 				o.Skip++
 			}

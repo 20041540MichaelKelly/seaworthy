@@ -28,17 +28,18 @@ import (
 
 const help = `seaworthy: which pull requests can merge now, in what order, and what stops the rest
 
-  seaworthy setup                 fetch and build the tools it drives, at pinned commits
-  seaworthy init                  add seaworthy.json and two GitHub workflows to this repo
-  seaworthy check  [--head REF]   judge one branch on its own
   seaworthy plan                  judge every open branch and work out what can merge
+  seaworthy check  [--head REF]   judge one branch on its own
   seaworthy brief  BRANCH         write a ready-to-start task for a branch that cannot merge
-  seaworthy board  PLAN.json...   one page for one repository, or for all of them
+  seaworthy scan                  look for known vulnerabilities in everything in use
   seaworthy tickets KEY...        read acceptance criteria from Jira and list what must be shown
+  seaworthy board  PLAN.json...   one page for one repository, or for all of them
+  seaworthy init                  add seaworthy.json and the GitHub workflows to this repo
 
-Used by the workflows: collect, post. Add -h to any command for its flags.
+Used by the workflows: collect, post, setup. Add -h to any command for its flags.
 
 Exit codes for check: 0 ready, 1 blocked, 2 not proven or could not run.
+For scan: 0 nothing serious, 1 something to fix, 2 could not run.
 Plan exits 0 when it finished, whatever it found, and 2 when it could not.`
 
 func main() {
@@ -46,7 +47,7 @@ func main() {
 		fmt.Println(help)
 		return
 	}
-	cmds := map[string]func([]string) (int, error){"setup": setup, "init": initRepo, "check": check, "plan": plan, "brief": briefCmd, "board": board, "collect": collect, "post": post, "tickets": ticketsCmd}
+	cmds := map[string]func([]string) (int, error){"setup": setup, "init": initRepo, "check": check, "plan": plan, "brief": briefCmd, "board": board, "collect": collect, "post": post, "tickets": ticketsCmd, "scan": scanCmd}
 	f, ok := cmds[os.Args[1]]
 	if !ok {
 		fmt.Fprintf(os.Stderr, "seaworthy: no command called %q\n\n%s\n", os.Args[1], help)
@@ -138,7 +139,7 @@ func check(args []string) (int, error) {
 	fs, c := flags("check"), common{}
 	c.add(fs)
 	head := fs.String("head", "HEAD", "branch or commit to judge")
-	qa := fs.String("qa", "", "Edgehound run directory for this change")
+	qa := fs.String("qa", "", "exploratory test run for this change, from Edgehound")
 	about := fs.String("about", "", "branch name and title, to find the ticket when --head is a commit")
 	out := fs.String("out", "", "also write report.json and report.md to this directory")
 	if err := fs.Parse(args); err != nil {
@@ -172,7 +173,7 @@ func check(args []string) (int, error) {
 		if err := os.MkdirAll(*out, 0o755); err != nil {
 			return 2, err
 		}
-		if err := writeJSON(filepath.Join(*out, "report.json"), model.Report{Schema: 1, Base: s.BaseSHA, Policy: s.Policy.Hash(), PR: pr}); err != nil {
+		if err := writeJSON(filepath.Join(*out, "report.json"), model.Report{Schema: 2, Base: s.BaseSHA, Policy: s.Policy.Hash(), At: s.Now.UTC(), PR: pr}); err != nil {
 			return 2, err
 		}
 		if err := os.WriteFile(filepath.Join(*out, "report.md"), []byte(render.One(&pr)), 0o644); err != nil {
@@ -201,7 +202,7 @@ func plan(args []string) (int, error) {
 	c.add(fs)
 	var first, qa list
 	fs.Var(&first, "first", "branch that should go first if it is ready (repeatable)")
-	fs.Var(&qa, "qa", "BRANCH=DIR, an Edgehound run for a branch (repeatable)")
+	fs.Var(&qa, "qa", "BRANCH=DIR, an exploratory test run for a branch, from Edgehound (repeatable)")
 	prs := fs.String("prs", "", "JSON list of pull requests, from `seaworthy collect` (default: every local branch)")
 	results := fs.String("results", "", "directory of earlier check results, from `seaworthy collect`")
 	name := fs.String("name", "", "repository name to show")
@@ -239,7 +240,7 @@ func plan(args []string) (int, error) {
 			return 2, fmt.Errorf("%s: %w", *prs, err)
 		}
 		if len(o.PRs) == 0 { // an empty list means none are open, not "use local branches"
-			p = &model.Plan{Schema: 1, Repo: o.Name, Base: o.Base, At: o.Now.UTC()}
+			p = &model.Plan{Schema: 2, Repo: o.Name, Base: o.Base, At: o.Now.UTC()}
 			if p.BaseSHA, err = (gitx.Repo{Dir: c.dir}).Resolve(o.Base); err != nil {
 				return 2, err
 			}
@@ -282,8 +283,8 @@ func readPlan(path string) (*model.Plan, error) {
 	if err := json.Unmarshal(b, p); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	if p.Schema != 1 {
-		return nil, fmt.Errorf("%s is not a seaworthy plan", path)
+	if p.Schema != 2 {
+		return nil, fmt.Errorf("%s is not a plan this version can read", path)
 	}
 	for _, s := range p.Slots {
 		if p.PR(s.Name) == nil {
@@ -375,7 +376,7 @@ func collect(args []string) (int, error) {
 		if err != nil {
 			return 2, err
 		}
-		f, err := github.Tickets(j, prs, pol.Gates["criteria"].Projects)
+		f, err := github.Tickets(j, prs, pol.Projects())
 		if err != nil {
 			return 2, err
 		}
@@ -450,7 +451,8 @@ func initRepo(args []string) (int, error) {
 	fs := flags("init")
 	from := fs.String("from", "20041540MichaelKelly/seaworthy@main", "OWNER/REPO@REF the workflows should run; pin it to a commit")
 	runner := fs.String("runner", "ubuntu-latest", "runner label, or several separated by commas")
-	kube := fs.String("kubernetes", "", "CURRENT:TARGET versions, for example 1.35:1.36, to turn Shipshape on")
+	kube := fs.String("kubernetes", "", "CURRENT:TARGET versions, for example 1.35:1.36, to turn the cluster check on")
+	projects := fs.String("tickets", "", "ticket prefixes separated by commas, for example ADS,WEB, to hold changes to their acceptance criteria")
 	if err := fs.Parse(args); err != nil {
 		return 2, err
 	}
@@ -458,5 +460,5 @@ func initRepo(args []string) (int, error) {
 	if err != nil {
 		return 2, errors.New("run this inside a git repository")
 	}
-	return 0, scaffold(strings.TrimSpace(string(top)), *from, *runner, *kube)
+	return 0, scaffold(strings.TrimSpace(string(top)), *from, *runner, *kube, *projects)
 }

@@ -2,7 +2,7 @@ name: Seaworthy
 description: Which open pull requests can merge now, in what order, and what is stopping the rest.
 
 inputs:
-  command: { description: "check, collect, plan, post or tickets", required: true }
+  command: { description: "check, collect, plan, post, scan or tickets", required: true }
   base: { description: "Branch or commit to judge against", default: "main" }
   head: { description: "Commit to judge (check only)", default: "HEAD" }
   company-policy: { description: "Path to a policy every repository must meet", default: "" }
@@ -11,7 +11,7 @@ inputs:
   jira-email: { description: "Leave empty for Jira Data Center", default: "" }
   jira-token: { description: "Jira API token; read access is enough", default: "" }
   jira-field: { description: "Field holding the criteria, if not the description", default: "" }
-  github-token: { description: "For collect and post", default: "" }
+  github-token: { description: "For collect, post and scan", default: "" }
   tools-token: { description: "Read access to any pinned tool that lives in a private repository", default: "" }
 
 runs:
@@ -51,6 +51,11 @@ runs:
       shell: bash
       env: { BASE: "${{ inputs.base }}", ORG: "${{ inputs.company-policy }}" }
       run: 'T="$RUNNER_TEMP/seaworthy/tickets.json"; [ -f "$T" ] || T=""; "$RUNNER_TEMP/seaworthy-bin" plan --tickets "$T" --base "$BASE" --name "$GITHUB_REPOSITORY" --company-policy "$ORG" --prs "$RUNNER_TEMP/seaworthy/prs.json" --results "$RUNNER_TEMP/seaworthy/results" --out "$RUNNER_TEMP/seaworthy-plan"'
+    - name: Scan
+      if: inputs.command == 'scan'
+      shell: bash
+      env: { BASE: "${{ inputs.base }}", ORG: "${{ inputs.company-policy }}", GITHUB_TOKEN: "${{ inputs.github-token }}" }
+      run: '"$RUNNER_TEMP/seaworthy-bin" scan --base "$BASE" --name "$GITHUB_REPOSITORY" --company-policy "$ORG" --out "$RUNNER_TEMP/seaworthy-scan" --issue'
     - name: Post
       if: inputs.command == 'post'
       shell: bash

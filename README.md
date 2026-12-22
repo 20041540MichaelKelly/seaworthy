@@ -2,21 +2,29 @@
 
 **Which open pull requests can merge right now, in what order, and what is stopping the rest?**
 
-Every pull request can be green and `main` can still break: a test that checks nothing, a package an AI made up, a manifest the next Kubernetes release refuses to run, two people fixing the same ticket in two places. Different tools catch each of these. None of them decides. Seaworthy runs them together and gives one answer for the whole repository.
+Every pull request can be green and `main` can still break: a test that checks nothing, a package with a known hole, a manifest the next Kubernetes release refuses to run, two people fixing the same ticket in two places. Seaworthy asks six questions of each change, tries the merges for real, and gives one answer for the whole repository.
 
-[Watch the narrated demo](docs/demo.mp4) (3 min 10 s)
+[Watch the narrated demo](docs/demo.mp4) (3 min 10 s, recorded before the checks were joined up, so its screens look a little different)
 
 ```
-4 of 14 pull requests can merge now, in this order.
+                          security   tests      tickets    screens    cluster    together
+  ana/live-sport-price    pass       look       pass       -          -          pass
+  eve/make-goods          pass       STOP       pass       -          -          -
+  noel/fill-kids-slots    pass       pass       STOP       -          -          -
+  quinn/campaign-tool     STOP       pass       pass       -          -          -
+  ...
+
+5 of 16 pull requests can merge now, in this order.
    1 ana/live-sport-price    Live sport costs 25% more (ADS-41.1)
    2 cara/lower-cap          Show an ad to a household 3 times a day, not 4
    3 ivan/sponsor-bumper     Open the break with a 10-second sponsor bumper
    4 jo/show-promo           Promote our own shows for 15 seconds
+   5 pia/clearer-names       Rename mayRun to isAllowed
 
 Must wait
-  ben/live-sport-invoice  waits for ana/live-sport-price: with both in, the test "[ADS-41.2] the invoice shows the live sport price" fails
-  dev/story-ads           waits for cara/lower-cap: with both in, the test "a household sees the story through to part four" fails
-  kit/end-card            once the ones before it are in, `npm test` fails on ADS-7.1 (ad breaks never run past two minutes)
+  ben/live-sport-invoice  waits for ana/live-sport-price: with both in, ADS-41.2 stops being true: the invoice shows the live sport price
+  dev/story-ads           waits for cara/lower-cap: with both in, this test fails: a household sees the story through to part four
+  kit/end-card            once the ones before it are in, ADS-7.1 stops being true: ad breaks never run past two minutes
 
 Needs a fix
   eve/make-goods          Tests still pass when this line is broken
@@ -26,34 +34,43 @@ Needs a fix
   lena/request-timeout    ADS-60.1 says 800 ms. Neither the changed code nor its tests do
   noel/fill-kids-slots    Breaks a promise already made, ADS-12.1: Children's shows never carry betting ads
   olga/pause-ads          Nothing shows ADS-63.3: Captions stay on screen the whole time
+  quinn/campaign-tool     minimist 1.2.5 has a known vulnerability, rated critical
 ```
 
-That is the demo in [`demo/make.sh`](demo/make.sh), a made-up connected-TV ad server. All fourteen branches pass their own tests.
+That is the demo in [`demo/make.sh`](demo/make.sh), a made-up connected-TV ad server. All sixteen branches pass their own tests.
 
-## What it brings together
+## Six questions, one case
 
-| Question | Answered by |
+| Check | Question |
 |---|---|
-| What is this change bringing in? | [Shipshape Customs](https://github.com/20041540MichaelKelly/shipshape-customs) |
-| Do its tests prove anything? | Watertight |
-| Will the cluster still run it after the next upgrade? | [Shipshape](https://github.com/20041540MichaelKelly/shipshape) |
-| Does it break someone else's open pull request? | [Clash](https://github.com/20041540MichaelKelly/Clash) |
-| Does it do what the ticket asked, and keep what was promised before? | The acceptance criteria check, built in |
-| What did exploratory testing find? | [Edgehound](https://github.com/20041540MichaelKelly/edgehound), if someone ran it |
-| What does the person fixing it need to read? | [ctx-holder](https://github.com/20041540MichaelKelly/ctx-holder) |
+| security | Is what it brings in safe? |
+| tests | Do its tests prove it works? |
+| tickets | Does it do what was asked, and keep what was promised? |
+| screens | Does it work for someone using it? |
+| cluster | Will the cluster run it? |
+| together | Does it fit with the rest? |
 
-Each stays its own project. Seaworthy pins them by commit in [`tools.lock.json`](internal/tools/tools.lock.json) and runs them as separate programs.
+The checks work on one shared case, in this order, and each uses what the ones before it found.
 
-## Why they need each other
+- **Unsafe code is never run.** If a change brings in malware, a package from the wrong place, or one that newly runs its own code when installed, the later checks do not install or run it. They say so.
+- **A broken promise comes with its cause.** The tickets check runs the original test, follows any rename, and quotes what the test said. Where the old and new code were compared, it adds an example.
+- **Each problem is said once.** If `npm test` fails because a promise broke, you are told about the promise, not about both. If a test only uses an old name, you are told which name.
+- **A changed answer is shown next to what was asked for.** "`clearingPrice(41.1, true)` gave 41 and now gives 51" is listed with the ticket line that should explain it.
+- **Only sound changes are compared with each other.** Sixteen pull requests make 120 pairs. Eight were sound alone, so 28 were compared.
+- **The merge order catches what pairs cannot.** The bumper, the promo and the end card fit a two-minute break in any pair and overrun it together. Only merging them in turn shows that.
+- **A security fix goes first.** When two changes cannot both go in, the one that gets rid of a serious vulnerability wins.
 
-This is not six reports on one page. Each check covers a blind spot in another, or makes the next one possible.
+## Security
 
-- **No check is spare.** In the demo, ten branches are stopped by seven different checks. Take any one away and something gets through.
-- **Watertight makes the others trustworthy.** Clash and the merge proof rely on your tests. If a test checks nothing, they have less to go on. We weakened one test in the `dev/story-ads` branch to see: with Watertight off, the conflict with `cara/lower-cap` was cleared to merge, with only a note for a person. With Watertight on, it was stopped.
-- **The first checks make Clash affordable.** Fourteen pull requests make 91 pairs. Only the seven that were sound on their own were compared, so Clash had 21 to do.
-- **Clash makes an order possible, and the order catches what Clash cannot.** Clash sees pairs. The sponsor bumper, the show promo and the end card each fit a two-minute break in any pair, and overrun it by three seconds together. Only merging them in turn shows that.
-- **Watertight says nobody opened the page in a browser. Edgehound is how someone does.** In the demo the button works with a mouse and cannot be reached with a TV remote.
-- **ctx-holder starts from what the others found.** The finding tells it which code matters, so the person fixing it does not have to search.
+Seaworthy looks up every package version a change adds or upgrades, direct and indirect, in the [OSV](https://osv.dev) database: npm, Python and Go. By default, anything rated **high or critical blocks**, and the rest is raised for a person. Set `"vulnerabilities"` to `low`, `medium`, `high`, `critical` or `off`.
+
+- Only what the change **brings in** counts against it. A problem that was already there does not block unrelated work.
+- Known malware always blocks. So do made-up packages, very new ones, and ones that start running code on install.
+- If the database cannot be reached, the answer is "not proven", not a pass.
+
+**`seaworthy scan` covers everything already in use.** A package that was safe when it was merged can have a hole published next month. The daily workflow runs the scan, and keeps one GitHub issue up to date: opened when there is something to fix, closed when there is not.
+
+It matches versions. It does not tell you whether your code reaches the vulnerable part, it does not read your own code for flaws such as SQL injection, and it does not look for leaked secrets.
 
 ## Acceptance criteria that stay true
 
@@ -67,7 +84,17 @@ test('[ADS-41.1] live sport costs 25% more', ...)     def test_ads_41_1_live_spo
 
 **For the ticket in hand**, each criterion needs a test that passes now and does not pass without the change. A criterion nobody tested is named. So is a figure in the ticket that appears nowhere in the changed code or its tests, even if the test's name repeats it. A person can also try something by hand and record it, for that commit only.
 
-**After the merge, the criterion becomes a promise.** Later pull requests are run against the *original* test, so editing a test to make it pass does not work. Only a new ticket can end a promise, by saying `replaces ADS-12.1`. That puts the decision with whoever owns the ticket, not with a developer or a coding agent.
+**After the merge, the criterion becomes a promise.** Later pull requests are run against the *original* tests, so editing, moving or replacing a test does not work. Only a new ticket can end a promise, by saying `replaces ADS-12.1`. That puts the decision with whoever owns the ticket, not with a developer or a coding agent.
+
+**A rename does not break a promise, and cannot hide a broken one.** If `mayRun` becomes `isAllowed`, the original test is run with that one name changed and nothing else: not what it expects, not its text. It does this for JavaScript, TypeScript, Python and Go, and follows moved files in the first three.
+
+| What the change did | What you are told |
+|---|---|
+| Renamed it, updated the test | Nothing. The promise is kept |
+| Renamed it, forgot the test | This test still uses the old name |
+| Renamed it, broke it, and edited the test to pass | Breaks a promise, even after allowing for the rename |
+| Replaced it with something unrecognisable | Cannot tell whether the promise holds. Keep the old name as an alias, or rename in a pull request of its own |
+| Left the code alone and rewrote the test | The promise holds, but check that the new test asks for as much |
 
 **Across all open pull requests**, the plan lists every ticket with what these merges would finish and what would still be open.
 
@@ -80,16 +107,16 @@ seaworthy plan --tickets tickets.json
 It reads the list under an "Acceptance criteria" heading, or a field you name with `--field`. It never writes to Jira. Any other tracker works too: write the same [small JSON file](demo/tickets.json).
 
 ```json
-"criteria": { "mode": "block", "projects": ["ADS"], "run": "npx vitest run --reporter=junit" }
+"tickets": { "projects": ["ADS"] }
 ```
 
-`run` must print JUnit XML, which nearly every test runner can, or `go test -json`. Use `report` if yours writes files instead, for example `"target/surefire-reports/*.xml"`. By default a doubt, such as a missing figure, is raised for a person; `"strict": true` makes it block.
+That is all it needs for `node --test`, Vitest, Go and pytest. For anything else, set `results` to a command that prints JUnit XML, which nearly every test runner can. By default a doubt, such as a missing figure, is raised for a person; `"strict": true` makes it block, and `"needed": true` stops any pull request that names no ticket.
 
 What it cannot do: tell whether a test truly captures the meaning of a sentence. It shows that a named test exists, depends on the change and uses the ticket's figures. If criteria are not numbered in the ticket, their order is their number, so add new ones at the end.
 
-## What only the combination can do
+## What you get
 
-- **A merge order.** Clash finds pairs that break each other. Seaworthy picks the largest set with no such pair, first opened first, and tells the others exactly who they are waiting for. Two conflicting pull requests no longer block each other for ever.
+- **A merge order.** It picks the largest set in which no two break each other, first opened first, and tells the others exactly who they are waiting for. Two conflicting pull requests no longer block each other for ever.
 - **Proof of that order.** It performs the merges one after another in a scratch clone and runs your tests after each. That also catches three pull requests that only break together, which no pairwise check can see.
 - **One policy.** One file sets how strict each check is. It is read from the base branch, so a pull request cannot loosen its own rules. A company policy can set a floor that repositories may tighten but not lower.
 - **Exceptions that end.** Every waiver names who agreed it, why, and the day it stops working.
@@ -102,49 +129,45 @@ Needs Linux or macOS, git 2.38+, Go 1.22+ and Node 22.5+.
 ```bash
 git clone https://github.com/20041540MichaelKelly/seaworthy && cd seaworthy
 go build -o seaworthy ./cmd/seaworthy
-./seaworthy setup                    # fetches and builds the pinned tools
-demo/make.sh /tmp/ctv-ad-server
-./seaworthy plan --repo /tmp/ctv-ad-server --tickets demo/tickets.json --qa hana/shop-overlay=demo/qa/shop-overlay --out /tmp/plan
+demo/run.sh
 ```
 
-Open `/tmp/plan/board.html` for the page. It took about two minutes on two cores. Watertight's repository is private for now, so `setup` needs git access to it.
+It took under three minutes on two cores. The parts it is built from are fetched the first time they are needed. One of them, Watertight, is in a private repository for now, so this needs git access to it. Package data in the demo is a saved copy, so the result is the same every time.
 
 On your own repository, run `seaworthy plan` from the checkout. It judges every local branch, works in a scratch clone and leaves yours alone.
 
 ## Use it on GitHub
 
 ```bash
-seaworthy init --kubernetes 1.35:1.36
+seaworthy init --kubernetes 1.35:1.36 --tickets ADS
 ```
 
-This adds `seaworthy.json` and two workflows. One judges each pull request on its own. The other compares them all and sets a single `seaworthy` status: green to merge, pending while it waits for another, red when it needs a fix. Require that status in branch protection.
+This adds `seaworthy.json` and three workflows. One judges each pull request on its own. One scans everything in use every day. The third compares the open pull requests and sets a single `seaworthy` status: green to merge, pending while it waits for another, red when it needs a fix. Require that status in branch protection.
 
-At a company, copy this repository into your organisation and pass `--from YOUR-ORG/seaworthy@COMMIT`. For acceptance criteria, set the variables `JIRA_BASE_URL` and `JIRA_EMAIL` and the secret `JIRA_API_TOKEN`; the token is only given to jobs that never run pull request code. If any tool stays in a private repository, add a read-only token as the `SEAWORTHY_TOOLS_TOKEN` secret. Everything runs on your own runners. Two parts go outside: Customs looks things up on the npm, PyPI and OSV services, and the ticket reader talks to your Jira.
+At a company, copy this repository into your organisation and pass `--from YOUR-ORG/seaworthy@COMMIT`. For acceptance criteria, set the variables `JIRA_BASE_URL` and `JIRA_EMAIL` and the secret `JIRA_API_TOKEN`; the token is only given to jobs that never run pull request code. If any tool stays in a private repository, add a read-only token as the `SEAWORTHY_TOOLS_TOKEN` secret. Everything runs on your own runners. Two things go outside: package names and versions are looked up on the npm, PyPI and OSV services, and tickets are read from your Jira.
 
 For one page across many repositories, collect their `plan.json` files and run `seaworthy board */plan.json`.
 
-> **Status:** the workflows are new and have not yet run on a live pull request, and the Jira reader has been tested against a stand-in server, not a real Jira. Try them on one quiet repository first, without requiring the status.
+> **Status:** the workflows are new and have not yet run on a live pull request, the Jira reader and the OSV lookup have been tested against stand-in servers, not the real ones, and `seaworthy init` has not been tried since it was simplified. Try them on one quiet repository first, without requiring the status.
 
 ## Policy
 
+Everything has a default, so an empty file, or none, is already strict. Say only what is particular to you:
+
 ```json
 {
-  "gates": {
-    "customs":    { "mode": "block" },
-    "watertight": { "mode": "block" },
-    "clash":      { "mode": "block" },
-    "shipshape":  { "mode": "block", "current": "1.35", "target": "1.36", "paths": ["k8s"] },
-    "edgehound":  { "mode": "warn" }
-  },
-  "verify": ["npm ci", "npm test"],
+  "tickets": { "projects": ["ADS"] },
+  "kubernetes": { "from": "1.35", "to": "1.36" },
+  "vulnerabilities": "high",
+  "checks": { "screens": "block" },
   "waivers": [
-    { "gate": "customs", "rule": "CUS401", "path": ".github/workflows/*.yml",
-      "by": "Mia", "reason": "vendor pins this tag for us", "until": "2027-01-31" }
+    { "rule": "CVE-2021-44906", "path": "tools/*", "by": "Mia",
+      "reason": "only runs on our own machines", "until": "2027-01-31" }
   ]
 }
 ```
 
-`mode` is `block`, `warn` or `off`. `verify` is what must pass after each merge. An unknown key is an error, so a typo cannot switch a check off.
+`tickets` and `cluster` need to be told something before they can run, so they stay off until you fill in `tickets` and `kubernetes`. `checks` sets any check to `block`, `warn` or `off`; all block except `screens`, which warns. `verify` lists what must pass after each merge, and is found for you in Node, Go and Python projects. An unknown key is an error, so a typo cannot switch a check off.
 
 ## What it does not do
 
@@ -152,9 +175,23 @@ For one page across many repositories, collect their `plan.json` files and run `
 - A pass means the evidence held, not that no bug exists.
 - A check that cannot finish is "not proven", never a pass.
 - The order was tested as a sequence. If you merge in another order, plan again.
-- Edgehound needs Claude Code and a person, so Seaworthy reads its findings rather than starting it. If nobody ran it, the report says so.
+- Exploratory testing needs Claude Code and a person, so Seaworthy reads the findings rather than starting a run. If something on screen changed and nobody opened it, the report says so.
+- A function moved to another file, rather than renamed, usually comes out as "cannot tell". Re-export it from the old place for that one pull request.
 - `plan` runs code from open pull requests, with credentials removed from the environment. That is not a sandbox: use throwaway runners. Pull requests from forks are left out of the plan.
+
+## What it is built from
+
+| Part | Used for |
+|---|---|
+| [Shipshape Customs](https://github.com/20041540MichaelKelly/shipshape-customs) | security: where each package comes from |
+| Watertight | tests, and what a browser saw |
+| [Edgehound](https://github.com/20041540MichaelKelly/edgehound) | screens, when someone runs it |
+| [Shipshape](https://github.com/20041540MichaelKelly/shipshape) | cluster |
+| [Clash](https://github.com/20041540MichaelKelly/Clash) | together: what each pair does to the other |
+| [ctx-holder](https://github.com/20041540MichaelKelly/ctx-holder) | the code to read in a brief |
+
+Each is pinned by commit in [`tools.lock.json`](internal/tools/tools.lock.json) and runs as a separate program. Tickets, promises, renames, vulnerabilities, the merge order and its proof are Seaworthy's own.
 
 ## Licence
 
-MIT. The tools keep their own licences: Shipshape is AGPL-3.0, the others are MIT. The board's typeface, B612, is under the SIL Open Font License.
+MIT. The tools keep their own licences: Shipshape is AGPL-3.0 and the others are MIT. The board's typeface, B612, is under the SIL Open Font License.

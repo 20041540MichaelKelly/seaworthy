@@ -36,7 +36,7 @@ type boardPlan struct {
 	Columns         []column
 	Loose, Fix      []tied
 	Soft            []model.Conflict
-	Gates           []string
+	Checks          []string
 	ID              int
 }
 
@@ -68,15 +68,7 @@ func Board(w io.Writer, plans []*model.Plan) error {
 				b.Soft = append(b.Soft, c)
 			}
 		}
-		seen := map[string]bool{"policy": true}
-		for _, pr := range p.PRs {
-			for _, g := range pr.Gates {
-				if !seen[g.Name] {
-					seen[g.Name] = true
-					b.Gates = append(b.Gates, g.Name)
-				}
-			}
-		}
+		b.Checks = Columns(p)
 		total, now = total+len(p.PRs), now+len(b.Columns)
 		bs = append(bs, b)
 	}
@@ -84,18 +76,14 @@ func Board(w io.Writer, plans []*model.Plan) error {
 		return template.CSS("url(data:font/woff2;base64," + base64.StdEncoding.EncodeToString(b) + ")")
 	}
 	t, err := template.New("board").Funcs(template.FuncMap{
-		"gate": func(p *model.PR, name string) model.Gate {
-			for _, g := range p.Gates {
-				if g.Name == name {
-					return g
-				}
-			}
-			return model.Gate{Name: name, Status: model.Skipped, Summary: "off"}
-		},
+		"cell":  Cell,
+		"title": func(s string) string { return strings.ToUpper(s[:1]) + s[1:] },
+		"ask":   ask,
 		"word": func(s model.Status) string {
-			return map[model.Status]string{model.Pass: "Pass", model.Warned: "Look", model.Blocked: "Stop", model.Unknown: "Unproven", model.Skipped: "n/a"}[s]
+			return map[model.Status]string{model.Pass: "Pass", model.Warned: "Look", model.Blocked: "Stop", model.Unknown: "Unproven", model.Skipped: "n/a", model.Waiting: "Wait"}[s]
 		},
 		"must": func(p *model.PR) []model.Finding { return p.Problems(model.Block) },
+		"open": func(p *model.PR) []model.Finding { return p.Problems(model.Open) },
 		"look": func(p *model.PR) []model.Finding { return p.Problems(model.Warn) },
 		"at":   at,
 		"num": func(p *model.PR) string {

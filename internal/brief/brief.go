@@ -25,7 +25,7 @@ func Write(dir string, p *model.Plan, name string, budget int) (string, error) {
 	var o, ask strings.Builder
 	fmt.Fprintf(&o, "# Get `%s` ready to merge\n\n%s\n\n", name, pr.Title)
 	fmt.Fprintf(&ask, "%s. ", pr.Title)
-	if bad := pr.Problems(model.Block); len(bad) > 0 {
+	if bad := append(pr.Problems(model.Block), pr.Problems(model.Open)...); len(bad) > 0 {
 		o.WriteString("## What to fix\n\n")
 		for i, f := range bad {
 			fmt.Fprintf(&o, "%d. %s", i+1, f.Title)
@@ -93,7 +93,7 @@ func Write(dir string, p *model.Plan, name string, budget int) (string, error) {
 }
 
 func context(dir, head, task string, budget int) (string, error) {
-	cmd, err := tools.Command("ctx-holder")
+	cmd, err := tools.Ready("ctx-holder")
 	if err != nil {
 		return "", err
 	}

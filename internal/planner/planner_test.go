@@ -12,6 +12,7 @@ import (
 	"github.com/20041540MichaelKelly/seaworthy/internal/criteria"
 	"github.com/20041540MichaelKelly/seaworthy/internal/model"
 	"github.com/20041540MichaelKelly/seaworthy/internal/policy"
+	"github.com/20041540MichaelKelly/seaworthy/internal/vuln"
 )
 
 // The tools are replaced by small scripts, so these tests cover Seaworthy's
@@ -108,7 +109,7 @@ func (r *repo) expect(p *model.Plan, name string, place model.Place, reason stri
 	}
 }
 
-const basic = `{"gates":{"shipshape":{"mode":"off"}},"verify":["sh run.sh"]}`
+const basic = `{"verify":["sh run.sh"]}`
 
 func TestPlan(t *testing.T) {
 	r := newRepo(t, basic)
@@ -153,7 +154,7 @@ echo '{"verdict":"pass","gates":[]}' > "$out/report.json"`), 0o755)
 	if n := len(p.In(model.Merge)); n != 16 {
 		for i := range p.PRs {
 			if !p.PRs[i].Ready() {
-				t.Log(p.PRs[i].Name, p.PRs[i].Gates)
+				t.Log(p.PRs[i].Name, p.PRs[i].Checks)
 			}
 		}
 		t.Errorf("%d of 16 judged ready", n)
@@ -200,14 +201,14 @@ func TestNothingIsClaimedWhenAToolIsMissing(t *testing.T) {
 	r := newRepo(t, basic)
 	r.branch("main", "a", "a.txt")
 	r.branch("main", "b", "b.txt")
-	t.Run("a gate", func(t *testing.T) {
+	t.Run("tests", func(t *testing.T) {
 		t.Setenv("SEAWORTHY_WATERTIGHT", "/nowhere")
 		p := r.plan()
 		if p.PR("a").Verdict != model.Unknown || len(p.In(model.Merge)) != 0 {
 			t.Errorf("missing tool counted as a pass: %+v", p.Slots)
 		}
 	})
-	t.Run("clash", func(t *testing.T) {
+	t.Run("together", func(t *testing.T) {
 		t.Setenv("SEAWORTHY_CLASH", "/nowhere")
 		if p := r.plan(); len(p.In(model.Merge)) != 0 || len(p.Notes) == 0 {
 			t.Errorf("uncompared branches cleared: %+v", p.Slots)
@@ -230,14 +231,14 @@ func TestFailingBaseProvesNothing(t *testing.T) {
 func TestPolicyComesFromTheBase(t *testing.T) {
 	r := newRepo(t, basic)
 	r.git("checkout", "-qb", "sneaky")
-	r.write("seaworthy.json", `{"gates":{"customs":{"mode":"off"}}}`)
+	r.write("seaworthy.json", `{"checks":{"security":"off"}}`)
 	r.write("bad", "x")
 	r.commit("sneaky")
 	r.git("checkout", "-q", "main")
 	p := r.plan()
 	r.expect(p, "sneaky", model.Fix, "edits the rules")
 	if n := len(p.PR("sneaky").Problems(model.Block)); n != 2 {
-		t.Errorf("%d blocking problems, want 2: customs must still run", n)
+		t.Errorf("%d blocking problems, want 2: security must still be checked", n)
 	}
 }
 
@@ -246,8 +247,9 @@ func TestEarlierResults(t *testing.T) {
 	r.branch("main", "a", "bad")
 	sha, dir := r.git("rev-parse", "a"), t.TempDir()
 	pol, _ := policy.Parse([]byte(basic))
+	at := time.Now().UTC().Format(time.RFC3339)
 	save := func(head, hash, status string) {
-		b := `{"schema":1,"policy":"` + hash + `","pr":{"head":"` + head + `","verdict":"pass","gates":[{"name":"customs","mode":"block","status":"` + status + `"}]}}`
+		b := `{"schema":2,"policy":"` + hash + `","at":"` + at + `","pr":{"head":"` + head + `","verdict":"pass","checks":[{"name":"security","mode":"block","status":"` + status + `"}]}}`
 		os.WriteFile(filepath.Join(dir, sha+".json"), []byte(b), 0o644)
 	}
 	use := func(o *Options) { o.Results = dir }
@@ -259,12 +261,15 @@ func TestEarlierResults(t *testing.T) {
 	r.expect(r.plan(use), "a", model.Fix, "made-up")
 	save(sha, pol.Hash(), "block") // its own verdict is ignored
 	if p := r.plan(use); p.Slot("a").Place != model.Fix {
-		t.Error("trusted the stored verdict over the gates")
+		t.Error("trusted the stored verdict over the checks")
 	}
+	at = time.Now().Add(-25 * time.Hour).UTC().Format(time.RFC3339)
+	save(sha, pol.Hash(), "pass") // vulnerabilities are published every day
+	r.expect(r.plan(use), "a", model.Fix, "made-up")
 }
 
 func TestCriteriaAcrossPullRequests(t *testing.T) {
-	r := newRepo(t, `{"gates":{"shipshape":{"mode":"off"},"criteria":{"mode":"block","projects":["ADS"],"run":"sh report.sh"}},"verify":["sh run.sh"]}`)
+	r := newRepo(t, `{"tickets":{"projects":["ADS"]},"results":{"run":"sh report.sh"},"verify":["sh run.sh"]}`)
 	// A criterion's test passes when a file of that name exists; ADS-9.1 is the
 	// promise that there are never more than two of them.
 	r.write("report.sh", `echo '<testsuites>'
@@ -287,7 +292,7 @@ echo '</testsuites>'
 	}
 	with := func(extra string) func(*Options) { return func(o *Options) { o.Tickets = book(extra) } }
 	p := r.plan(with(""))
-	r.expect(p, "c/ADS-2", model.Hold, "fails on ADS-9.1 (never more than two)")
+	r.expect(p, "c/ADS-2", model.Hold, "ADS-9.1 stops being true: never more than two")
 	if len(p.Conflicts) == 0 || p.Conflicts[len(p.Conflicts)-1].Kind != "same-criterion" {
 		t.Errorf("two claims on ADS-1.1 went unnoticed: %+v", p.Conflicts)
 	}
@@ -302,7 +307,7 @@ echo '</testsuites>'
 	// A stored result stops counting once someone edits the ticket.
 	dir := t.TempDir()
 	pr := *p.PR("c/ADS-2")
-	b, _ := json.Marshal(model.Report{Schema: 1, Policy: p.Policy, PR: pr})
+	b, _ := json.Marshal(model.Report{Schema: 2, At: time.Now(), Policy: p.Policy, PR: pr})
 	os.WriteFile(filepath.Join(dir, pr.Head+".json"), b, 0o644)
 	for extra, reused := range map[string]bool{"": true, ", within 5 minutes": false} {
 		s, done, err := Open(Options{Dir: r.dir, Base: "main", Results: dir, Tickets: book(extra)})
@@ -335,6 +340,31 @@ func TestAskedToGoFirst(t *testing.T) {
 	r.branch("main", "a1", "1.txt")
 	r.branch("main", "a2", "2.txt")
 	p := r.plan(func(o *Options) { o.First = []string{"a2"} })
+	r.expect(p, "a2", model.Merge, "")
+	r.expect(p, "a1", model.Hold, "a2")
+}
+
+type cure struct{}
+
+func (cure) Lookup(ps []vuln.Package) (out []vuln.Hit, err error) {
+	for _, p := range ps {
+		if p.Name == "old" {
+			out = append(out, vuln.Hit{Package: p, ID: "CVE-1", Severity: "critical"})
+		}
+	}
+	return
+}
+
+func TestASecurityFixGoesFirst(t *testing.T) {
+	r := newRepo(t, basic)
+	r.write("requirements.txt", "old==1.0\n")
+	r.commit("pin")
+	r.branch("main", "a1", "1.txt")
+	r.git("checkout", "-qb", "a2")
+	r.write("requirements.txt", "new==1.0\n")
+	r.commit("a2")
+	r.git("checkout", "-q", "main")
+	p := r.plan(func(o *Options) { o.Known = cure{} })
 	r.expect(p, "a2", model.Merge, "")
 	r.expect(p, "a1", model.Hold, "a2")
 }

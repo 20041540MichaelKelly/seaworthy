@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 )
 
 //go:embed tools.lock.json
@@ -67,7 +68,7 @@ func Command(name string) ([]string, error) {
 	if !ok {
 		return nil, fmt.Errorf("unknown tool %q", name)
 	}
-	p := os.Getenv("SEAWORTHY_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_")))
+	p := override(name)
 	if p == "" {
 		p = filepath.Join(dirFor(name), "bin", name)
 		if t.Script != "" {
@@ -81,6 +82,27 @@ func Command(name string) ([]string, error) {
 		return []string{"node", "--no-warnings", p}, nil
 	}
 	return []string{p}, nil
+}
+
+var fetching sync.Mutex
+
+// Ready returns the command for a tool, fetching it first if this is the first
+// time it is needed. An override that points nowhere is an error, not a cue to fetch.
+func Ready(name string) ([]string, error) {
+	cmd, err := Command(name)
+	if err == nil || override(name) != "" {
+		return cmd, err
+	}
+	fetching.Lock()
+	defer fetching.Unlock()
+	if err := Install(name); err != nil {
+		return nil, err
+	}
+	return Command(name)
+}
+
+func override(name string) string {
+	return os.Getenv("SEAWORTHY_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_")))
 }
 
 // Install fetches one tool at its pinned commit and builds it if needed.

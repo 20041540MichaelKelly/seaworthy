@@ -1,0 +1,284 @@
+package checks
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/20041540MichaelKelly/seaworthy/internal/criteria"
+	"github.com/20041540MichaelKelly/seaworthy/internal/model"
+	"github.com/20041540MichaelKelly/seaworthy/internal/rename"
+)
+
+// ---- Tests: do they prove it works? ----
+
+// proof is what Watertight found. Other checks use parts of it.
+type proof struct {
+	Verdict string
+	Gates   []struct {
+		ID, Title, Status, Summary string
+		Failures, Warnings, Asks   []proofItem
+	}
+}
+
+type proofItem struct {
+	Path, What, Fix, Before, After string
+	Line                           int
+	Table                          []sample
+}
+
+// sample is one call on the old code and on the new.
+type sample struct{ Call, Before, After string }
+
+func prove(c Context) (*proof, error) {
+	dir, err := os.MkdirTemp(filepath.Dir(c.Repo.Dir), "proof-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	res, err := run("watertight", c.Repo.Dir, 45*time.Minute, nil, "run", "--base", c.Base, "--head", c.Head, "--out", dir)
+	if err != nil {
+		return nil, err
+	}
+	var p proof
+	b, err := os.ReadFile(filepath.Join(dir, "report.json"))
+	if err != nil || json.Unmarshal(b, &p) != nil {
+		return nil, fmt.Errorf("watertight stopped with code %d: %s", res.Code, tail(res.Err))
+	}
+	switch p.Verdict {
+	case "pass", "fail", "inconclusive", "approval":
+		return &p, nil
+	}
+	return nil, fmt.Errorf("watertight gave no verdict")
+}
+
+// belongs says which check answers for a part of Watertight's report.
+func belongs(gate string) string {
+	switch gate {
+	case "probes", "visual":
+		return "screens"
+	case "spec":
+		return "tickets"
+	}
+	return "tests"
+}
+
+func (p *proof) findings(check string) (out []model.Finding) {
+	if p == nil {
+		return nil
+	}
+	for _, g := range p.Gates {
+		if belongs(g.ID) != check || g.ID == "locked" {
+			continue
+		}
+		add := func(items []proofItem, lv model.Level) {
+			for _, f := range items {
+				d := ""
+				if f.Before != "" && g.ID == "mutation" {
+					d = "Changing `" + f.Before + "` to `" + f.After + "` breaks no test."
+				}
+				if len(f.Table) > 0 {
+					d = examples(f.Table, 2)
+				}
+				out = append(out, model.Finding{Rule: g.ID, Level: lv, File: f.Path, Line: f.Line, Title: strings.TrimSuffix(f.What, "."), Detail: d, Fix: f.Fix})
+			}
+		}
+		if g.Status == "fail" && len(g.Failures) == 0 {
+			g.Failures = []proofItem{{What: g.Title + ": " + g.Summary}}
+		}
+		if g.Status == "fail" {
+			add(g.Failures, model.Block)
+		}
+		add(g.Asks, model.Warn)
+		add(g.Warnings, model.Warn)
+	}
+	return
+}
+
+func examples(t []sample, n int) string {
+	var s []string
+	for _, x := range t[:min(n, len(t))] {
+		s = append(s, fmt.Sprintf("%s gave %s and now gives %s", x.Call, x.Before, x.After))
+	}
+	return strings.Join(s, "; ") + "."
+}
+
+// about finds a worked example, old answer against new, for a function a test uses.
+func (p *proof) about(test string) string {
+	if p == nil {
+		return ""
+	}
+	for _, g := range p.Gates {
+		for _, a := range append(g.Asks, g.Failures...) {
+			if len(a.Table) > 0 {
+				if name, _, ok := strings.Cut(a.Table[0].Call, "("); ok && rename.Uses(test, name) {
+					return examples(a.Table, 1)
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func tests(e *evidence) model.Check {
+	if e.unsafe != "" {
+		return failed("not run, because %s", e.unsafe)
+	}
+	p, err := prove(e.Context)
+	if err != nil {
+		return failed("%v", err)
+	}
+	e.proof = p
+	out := model.Check{}
+	r, rerr := e.tested()
+	var open, good []string
+	for _, g := range p.Gates {
+		if belongs(g.ID) != "tests" {
+			continue
+		}
+		switch {
+		case g.Status == "unknown" && g.ID != "locked":
+			open = append(open, lower(g.Title)+" ("+g.Summary+")")
+		case g.Status == "pass" && g.ID == "tests":
+			good = append(good, "pass")
+		case g.Status == "pass" && g.ID == "failtopass":
+			good = append(good, "fail without the change")
+		case g.Status == "pass" && g.ID == "mutation":
+			n, _, _ := strings.Cut(g.Summary, " (") // "7 of 7 deliberate breakages caught (100%, needs 80%)"
+			good = append(good, "caught "+strings.TrimSuffix(n, " caught"))
+		case g.ID == "locked" && rerr != nil && len(g.Asks) > 0: // no way to look closer
+			for _, a := range g.Asks {
+				out.Findings = append(out.Findings, model.Finding{Rule: "test-edited", Level: model.Warn, File: a.Path, Line: a.Line, Title: strings.TrimSuffix(strings.ReplaceAll(a.What, "This PR", "This pull request"), "."), Fix: a.Fix})
+			}
+		}
+	}
+	found := p.findings("tests")
+	if rerr == nil {
+		found = plain(e, r, found)
+	}
+	// Changed answers are easier to judge next to what was asked for.
+	if asked, _, _ := Mentioned(e.Repo, e.Base, e.Head, e.About, e.Policy.Projects()).Claims(e.Tickets); len(asked) > 0 {
+		for i := range found {
+			if found[i].Rule == "behaviour" {
+				found[i].Fix = "Check that this is what " + asked[0].ID + " asks for, and nothing else: \"" + asked[0].Text + "\"."
+				if len(asked) > 1 {
+					found[i].Fix = "Check that this is what the ticket asks for, and nothing else."
+				}
+			}
+		}
+	}
+	out.Findings = append(found, out.Findings...)
+	bad := 0
+	for _, f := range out.Findings {
+		if f.Level == model.Block {
+			bad++
+		}
+	}
+	switch {
+	case p.Verdict == "inconclusive" && bad == 0:
+		out.Status, out.Summary = model.Unknown, "could not finish: "+strings.Join(open, ", ")
+		if len(open) == 0 {
+			out.Summary = "nothing in this change could be checked"
+		}
+	case bad > 0:
+		out.Summary = plural(bad, "problem")
+	case len(good) == 0:
+		out.Summary = "nothing here needed a test"
+	default:
+		out.Summary = "its tests " + strings.Join(good, ", ")
+	}
+	return out
+}
+
+// plain replaces "npm test fails" with which test, and why.
+func plain(e *evidence, r runs, fs []model.Finding) []model.Finding {
+	var out []model.Finding
+	failing := false
+	for _, f := range fs {
+		if f.Rule == "tests" && f.Level == model.Block {
+			failing = true
+			continue
+		}
+		out = append(out, f)
+	}
+	was := map[string]string{}
+	for _, c := range r.before {
+		was[c.Name] = c.State
+	}
+	ups, bad := r.upsets(), []criteria.Case{}
+	for _, c := range r.after {
+		if c.State == "fail" {
+			bad = append(bad, c)
+		}
+	}
+	if failing {
+		n := len(out)
+		stale := false
+		for _, x := range r.renamed {
+			for _, f := range keys(r.carried) {
+				b, ok := e.Repo.Show(e.Head, f)
+				if ok && rename.Uses(string(b), x.Old) && !rename.Uses(string(b), x.New) {
+					stale = true
+					out = append(out, model.Finding{Rule: "old-name", Level: model.Block, File: f,
+						Title:  fmt.Sprintf("`%s` is now `%s`, but this test still uses the old name", x.Old, x.New),
+						Detail: "Nothing else is wrong with it: with the new name in place it passes.",
+						Fix:    fmt.Sprintf("Use `%s` in the test, or keep `%s` as an alias.", x.New, x.Old)})
+				}
+			}
+		}
+		if len(ups) > 0 { // so something else is wrong with it
+			for i := n; i < len(out); i++ {
+				out[i].Detail = ""
+			}
+		}
+		if !stale || len(ups) > 0 {
+			for i, c := range bad {
+				if i == 5 {
+					out = append(out, model.Finding{Rule: "test-fails", Level: model.Block, Title: plural(len(bad)-i, "more test") + " fail"})
+					break
+				}
+				f := model.Finding{Rule: "test-fails", Level: model.Block, Title: "This test fails: " + said(c.Name), Detail: c.Why, Fix: "Fix the test, or the code it caught."}
+				if was[c.Name] == "pass" {
+					f.Title = "This test passed before this change and fails now: " + said(c.Name)
+				}
+				out = append(out, f)
+			}
+			if len(bad) == 0 {
+				for _, f := range fs {
+					if f.Rule == "tests" {
+						out = append(out, f)
+					}
+				}
+			}
+		}
+	}
+	// Existing tests this change edited, whose old version the new code fails.
+	// Ones that carry a promise are the tickets check's business.
+	var edited []upset
+	broke := map[string]bool{}
+	for _, c := range bad {
+		broke[c.Name] = true
+	}
+	for _, u := range ups {
+		if len(criteria.IDs(u.name, e.Policy.Projects())) == 0 && !broke[u.name] {
+			edited = append(edited, u)
+		}
+	}
+	for i, u := range edited {
+		if i == 3 {
+			out = append(out, model.Finding{Rule: "test-edited", Level: model.Warn, Title: plural(len(edited)-i, "more existing test") + " changed the same way"})
+			break
+		}
+		f := model.Finding{Rule: "test-edited", Level: model.Warn, Title: "This change rewrites an existing test, and the original no longer passes: " + said(u.name),
+			Detail: u.why, Fix: "Check that the old expectation really is out of date."}
+		if u.unsure {
+			f.Title = "An existing test could not be run against the new code: " + said(u.name)
+			f.Fix = "Check by hand that what it guarded still holds."
+		}
+		out = append(out, f)
+	}
+	return out
+}

@@ -1,10 +1,11 @@
-package gates
+package checks
 
 import (
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/20041540MichaelKelly/seaworthy/internal/criteria"
 	"github.com/20041540MichaelKelly/seaworthy/internal/gitx"
 	"github.com/20041540MichaelKelly/seaworthy/internal/model"
 )
@@ -19,9 +20,11 @@ type pair struct {
 	}
 }
 
-// Clash compares every pair of branches and returns what each pair does to
+// ---- Together: does it fit with the rest? ----
+
+// Together compares every pair of branches and returns what each pair does to
 // the other, how many pairs were compared, and problems with the base branch.
-func Clash(repo gitx.Repo, base string, names []string, nodeModules string, extra []string) ([]model.Conflict, int, error) {
+func Together(repo gitx.Repo, base string, names []string, nodeModules string, projects []string) ([]model.Conflict, int, error) {
 	if len(names) < 2 {
 		return nil, 0, nil
 	}
@@ -29,7 +32,7 @@ func Clash(repo gitx.Repo, base string, names []string, nodeModules string, extr
 	if nodeModules != "" {
 		args = append(args, "-node-modules", nodeModules)
 	}
-	args = append(append(args, extra...), names...)
+	args = append(args, names...)
 	var r struct{ Pairs []pair }
 	res, err := run("clash", repo.Dir, 2*time.Hour, &r, args...)
 	if err != nil {
@@ -44,7 +47,7 @@ func Clash(repo gitx.Repo, base string, names []string, nodeModules string, extr
 		if !p.WithBase {
 			seen[p.Left+"\x00"+p.Right] = true
 		}
-		if c := translate(p); c != nil {
+		if c := translate(p, projects); c != nil {
 			out = append(out, *c)
 		}
 	}
@@ -59,7 +62,7 @@ func Clash(repo gitx.Repo, base string, names []string, nodeModules string, extr
 	return out, len(seen), nil
 }
 
-func translate(p pair) *model.Conflict {
+func translate(p pair, projects []string) *model.Conflict {
 	c := &model.Conflict{A: p.Left, B: p.Right, Kind: p.Status}
 	switch p.Status {
 	case "clean", "independent":
@@ -88,7 +91,10 @@ func translate(p pair) *model.Conflict {
 	}
 	c.Title, c.Detail = strings.TrimSpace(f.Title), strings.TrimSpace(f.Detail)
 	if f.Layer == "tests" && f.Where != "" {
-		c.Title = "with both in, the test " + f.Where + " fails"
+		c.Title = "with both in, this test fails: " + strings.Trim(f.Where, "\"“” ")
+		if ids := criteria.IDs(f.Where, projects); len(ids) > 0 {
+			c.Title = "with both in, " + ids[0] + " stops being true: " + strings.Trim(said(f.Where), "\"“” ")
+		}
 	} else if f.Where != "" {
 		c.Detail = strings.TrimSpace(f.Where + "\n" + c.Detail)
 	}

@@ -19,6 +19,16 @@ func code(s string) string {
 	return "`" + strings.NewReplacer("`", "'", "\n", " ", "|", "\\|").Replace(s) + "`"
 }
 
+// ask is a check by the question it answers.
+func ask(name string) string {
+	for _, q := range model.Questions {
+		if q.Name == name {
+			return q.Ask
+		}
+	}
+	return "Does it leave the rules alone?"
+}
+
 func ref(p *model.Plan, name string) string {
 	if pr := p.PR(name); pr != nil && pr.Number > 0 {
 		return fmt.Sprintf("#%d", pr.Number)
@@ -60,7 +70,7 @@ func Comment(p *model.Plan, name string) string {
 		}
 	default:
 		if pr.Verdict == model.Unknown {
-			o.WriteString("## ❔ Not proven\n\nA check could not finish, and that does not count as a pass.\n\n")
+			o.WriteString("## ❔ Not proven\n\nSomething could not be settled either way, and that does not count as a pass.\n\n")
 		} else {
 			fmt.Fprintf(&o, "## ❌ Needs a fix\n\n")
 			if pr.Ready() {
@@ -68,7 +78,7 @@ func Comment(p *model.Plan, name string) string {
 			}
 		}
 	}
-	gatesMD(&o, pr)
+	checksMD(&o, pr)
 	var with []string
 	for _, c := range p.Conflicts {
 		if c.A != name && c.B != name {
@@ -91,16 +101,16 @@ func Comment(p *model.Plan, name string) string {
 	return o.String()
 }
 
-func gatesMD(o *strings.Builder, pr *model.PR) {
-	o.WriteString("| | Check | Result |\n|---|---|---|\n")
-	for _, g := range pr.Gates {
-		if g.Name == "policy" && g.Status == model.Pass {
+func checksMD(o *strings.Builder, pr *model.PR) {
+	o.WriteString("| | | |\n|---|---|---|\n")
+	for _, g := range pr.Checks {
+		if g.Name == "rules" && g.Status == model.Pass {
 			continue
 		}
-		fmt.Fprintf(o, "| %s | %s | %s |\n", icon[g.Status], g.Name, md(g.Summary))
+		fmt.Fprintf(o, "| %s | %s | %s |\n", icon[g.Status], ask(g.Name), md(g.Summary))
 	}
 	o.WriteString("\n")
-	if g := pr.Gate("criteria"); g != nil && len(g.Claims)+len(g.Kept) > 0 {
+	if g := pr.Check("tickets"); g != nil && len(g.Claims)+len(g.Kept) > 0 {
 		o.WriteString("### What the ticket asked for\n\n")
 		for _, c := range g.Claims {
 			box := " "
@@ -110,19 +120,24 @@ func gatesMD(o *strings.Builder, pr *model.PR) {
 			fmt.Fprintf(o, "- [%s] **%s** %s (%s)\n", box, md(c.ID), md(c.Text), map[string]string{model.Shown: "shown by a test", model.ByHand: "tried by hand", model.Doubt: "not settled", model.Absent: "nothing shows it", model.Broken: "its test fails"}[c.State])
 		}
 		for _, c := range g.Kept {
-			if c.State == model.Broken {
+			switch c.State {
+			case model.Broken:
 				fmt.Fprintf(o, "- **Breaks an earlier promise, %s:** %s\n", md(c.ID), md(c.Text))
+			case model.Unsure:
+				fmt.Fprintf(o, "- **Cannot tell if an earlier promise holds, %s:** %s\n", md(c.ID), md(c.Text))
 			}
 		}
 		o.WriteString("\n")
 	}
-	for _, lv := range []model.Level{model.Block, model.Warn} {
+	for _, lv := range []model.Level{model.Block, model.Open, model.Warn} {
 		fs := pr.Problems(lv)
 		if len(fs) == 0 {
 			continue
 		}
 		if lv == model.Block {
 			o.WriteString("### Must be fixed\n\n")
+		} else if lv == model.Open {
+			o.WriteString("### Not proven\n\n")
 		} else {
 			fmt.Fprintf(o, "<details><summary>For a person to look at (%d)</summary>\n\n", len(fs))
 		}
@@ -135,7 +150,7 @@ func gatesMD(o *strings.Builder, pr *model.PR) {
 			if f.File != "" {
 				fmt.Fprintf(o, " in %s", code(at(f)))
 			}
-			fmt.Fprintf(o, " (%s)\n", f.Gate)
+			fmt.Fprintf(o, " (%s)\n", f.Check)
 			if f.Detail != "" {
 				fmt.Fprintf(o, "   %s\n", md(f.Detail))
 			}
@@ -154,7 +169,7 @@ func gatesMD(o *strings.Builder, pr *model.PR) {
 func One(pr *model.PR) string {
 	var o strings.Builder
 	fmt.Fprintf(&o, "## %s %s\n\n", icon[pr.Verdict], Verdict(pr))
-	gatesMD(&o, pr)
+	checksMD(&o, pr)
 	return o.String()
 }
 

@@ -46,7 +46,7 @@ table{border-collapse:collapse;width:100%;min-width:680px}
 th{text-align:left;font-weight:400;color:var(--soft);padding:8px 14px 8px 0;border-bottom:2px solid var(--ink)}
 td{padding:11px 14px 11px 0;border-bottom:1px solid var(--line);vertical-align:top}
 td.s{font-weight:700;white-space:nowrap}
-.pass{color:var(--go)}.warn{color:#7a5200}.block{color:var(--stop)}.unknown{color:var(--note)}.skip{color:#6b818c;font-weight:400!important}
+.pass{color:var(--go)}.warn,.wait{color:#7a5200}.block{color:var(--stop)}.unknown{color:var(--note)}.skip{color:#6b818c;font-weight:400!important}
 details{border-bottom:1px solid var(--line);padding:12px 0}
 summary{cursor:pointer;font-weight:700}
 summary span{font-weight:400;color:var(--soft)}
@@ -77,15 +77,16 @@ code{font:.86rem/1.4 ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywher
 {{if .Loose}}<h2>Cannot merge yet</h2><ul class="plain">{{range .Loose}}<li><span class="t">{{.PR.Title}}</span><span class="b">{{.PR.Name}}</span><p>{{with .Slot.WaitFor}}Waits for {{.}}: {{end}}{{.Slot.Reason}}</p></li>{{end}}</ul>{{end}}
 {{if .Tickets}}<h2>What the tickets would get</h2><div class="tix">{{range .Tickets}}<div class="tk"><span class="t">{{if .URL}}<a href="{{.URL}}">{{.Key}}</a>{{else}}{{.Key}}{{end}} {{.Title}}</span><ul class="plain">{{range .Lines}}<li class="{{if .Done}}yes{{else}}no{{end}}"><span class="t">{{.Text}}</span><span class="b">{{.ID}}: {{.State}}{{with .PR}}, {{.}}{{end}}</span></li>{{end}}</ul></div>{{end}}</div>{{end}}
 {{if .Soft}}<h2>For a person to confirm</h2><ul class="plain">{{range .Soft}}<li><span class="t">{{.A}} with {{.B}}</span><p>{{.Title}}</p></li>{{end}}</ul>{{end}}
-{{if .PRs}}<h2>Each check, each pull request</h2>
-<div class="scroll"><table><thead><tr><th>Pull request</th>{{range .Gates}}<th>{{.}}</th>{{end}}</tr></thead><tbody>
-{{range $i, $_ := .PRs}}{{$pr := index $p.PRs $i}}<tr><td>{{$pr.Name}}</td>{{range $p.Gates}}{{$g := gate (index $p.PRs $i) .}}<td class="s {{$g.Status}}" title="{{$g.Summary}}">{{word $g.Status}}</td>{{end}}</tr>
+{{if .PRs}}<h2>Every question, every pull request</h2>
+<div class="scroll"><table><thead><tr><th>Pull request</th>{{range .Checks}}<th title="{{ask .}}">{{title .}}</th>{{end}}</tr></thead><tbody>
+{{range $i, $_ := .PRs}}{{$pr := $p.PR (index $p.PRs $i).Name}}<tr><td>{{$pr.Name}}</td>{{range $p.Checks}}{{$g := cell $p.Plan $pr .}}<td class="s {{$g.Status}}" title="{{$g.Summary}}">{{word $g.Status}}</td>{{end}}</tr>
 {{end}}</tbody></table></div>
 <h2>What was found</h2>
-{{range $i, $_ := .PRs}}{{with $p.PR (index $p.PRs $i).Name}}<details><summary>{{.Title}} <span>{{.Name}}, {{len (must .)}} to fix, {{len (look .)}} to look at</span></summary>
+{{range $i, $_ := .PRs}}{{with $p.PR (index $p.PRs $i).Name}}<details><summary>{{.Title}} <span>{{.Name}}, {{len (must .)}} to fix, {{with len (open .)}}{{.}} not proven, {{end}}{{len (look .)}} to look at</span></summary>
 {{range must .}}<div class="f"><b class="block">{{.Title}}</b>{{if .File}}<p><code>{{at .}}</code></p>{{end}}{{with .Detail}}<p>{{.}}</p>{{end}}{{with .Fix}}<p>Fix: {{.}}</p>{{end}}</div>{{end}}
+{{range open .}}<div class="f"><b class="unknown">{{.Title}}</b>{{if .File}}<p><code>{{at .}}</code></p>{{end}}{{with .Detail}}<p>{{.}}</p>{{end}}{{with .Fix}}<p>Fix: {{.}}</p>{{end}}</div>{{end}}
 {{range look .}}<div class="f"><b class="warn">{{.Title}}</b>{{if .File}}<p><code>{{at .}}</code></p>{{end}}{{with .Detail}}<p>{{.}}</p>{{end}}{{with .Fix}}<p>Fix: {{.}}</p>{{end}}</div>{{end}}
-{{range .Gates}}<div class="f">{{.Name}}: {{.Summary}}</div>{{end}}
+{{range .Checks}}<div class="f">{{ask .Name}} <span class="b">{{.Summary}}</span></div>{{end}}
 </details>{{end}}{{end}}{{end}}
 {{range .Notes}}<p class="foot">{{.}}</p>{{end}}
 <p class="foot">A pass means the evidence held, not that no bug exists.</p>

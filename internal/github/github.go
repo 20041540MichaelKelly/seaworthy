@@ -270,6 +270,50 @@ func (c *Client) Post(p *model.Plan, target string) error {
 	return errors.Join(errs...)
 }
 
+const issueMarker = "<!-- seaworthy-scan -->"
+
+// Issue keeps one issue about what is in use up to date: opened when there is
+// something to say, edited as it changes, and closed when it is clean.
+func (c *Client) Issue(title, body string, clean bool) error {
+	body = issueMarker + "\n" + body
+	if r := []rune(body); len(r) > 60000 {
+		body = string(r[:60000]) + "\n\nCut short."
+	}
+	for page := 1; ; page++ {
+		var is []struct {
+			Number int
+			State  string
+			Title  string
+			Body   string
+			User   struct{ Type string }
+			PR     any `json:"pull_request"`
+		}
+		if err := c.do("GET", fmt.Sprintf("/issues?state=all&per_page=100&page=%d", page), nil, &is); err != nil {
+			return err
+		}
+		for _, x := range is {
+			if x.PR != nil || x.User.Type != "Bot" || !strings.HasPrefix(x.Body, issueMarker) {
+				continue
+			}
+			state := "open"
+			if clean {
+				state = "closed"
+			}
+			if x.State == state && x.Body == body && x.Title == title {
+				return nil
+			}
+			return c.do("PATCH", fmt.Sprintf("/issues/%d", x.Number), map[string]string{"title": title, "body": body, "state": state}, nil)
+		}
+		if len(is) < 100 {
+			break
+		}
+	}
+	if clean {
+		return nil
+	}
+	return c.do("POST", "/issues", map[string]string{"title": title, "body": body}, nil)
+}
+
 func (c *Client) comment(number int, body string) error {
 	if r := []rune(body); len(r) > 60000 {
 		body = string(r[:60000]) + "\n\nCut short."

@@ -1,4 +1,4 @@
-// Package model holds the one vocabulary every tool's output is translated into.
+// Package model holds the one vocabulary everything is reported in.
 package model
 
 import (
@@ -12,35 +12,39 @@ type Level string
 const (
 	Block Level = "block" // must be fixed or waived before merge
 	Warn  Level = "warn"  // a person should look
+	Open  Level = "open"  // it could not be settled; not proven until it is
 	Info  Level = "info"
 )
 
-// Status is the outcome of one gate, or of a whole pull request.
+// Status is the outcome of one check, or of a whole pull request.
 type Status string
 
 const (
 	Pass    Status = "pass"
 	Warned  Status = "warn"
 	Blocked Status = "block"
-	Unknown Status = "unknown" // the gate could not finish; never counted as a pass
-	Skipped Status = "skip"    // nothing in this change for the gate to judge
+	Unknown Status = "unknown" // the check could not finish; never counted as a pass
+	Waiting Status = "wait"    // sound alone, but another has to go first
+	Skipped Status = "skip"    // nothing in this change for the check to judge
 )
 
 // Finding is one problem, whichever tool found it.
 type Finding struct {
-	Gate   string `json:"gate"`
-	Rule   string `json:"rule"`
-	Level  Level  `json:"level"`
-	File   string `json:"file,omitempty"`
-	Line   int    `json:"line,omitempty"`
-	Title  string `json:"title"`
-	Detail string `json:"detail,omitempty"`
-	Fix    string `json:"fix,omitempty"`
-	Waived string `json:"waived,omitempty"` // why, by whom and until when
+	Check  string   `json:"check"`
+	Rule   string   `json:"rule"`
+	Aka    []string `json:"aka,omitempty"` // other names a waiver may use, such as a second advisory number
+	Level  Level    `json:"level"`
+	File   string   `json:"file,omitempty"`
+	Line   int      `json:"line,omitempty"`
+	Title  string   `json:"title"`
+	Detail string   `json:"detail,omitempty"`
+	Fix    string   `json:"fix,omitempty"`
+	Waived string   `json:"waived,omitempty"` // why, by whom and until when
 }
 
-// Gate is one tool's result on one pull request.
-type Gate struct {
+// Check is the answer to one question about one pull request. It may draw on
+// several tools, and on what the other checks found.
+type Check struct {
 	Name     string    `json:"name"`
 	Mode     string    `json:"mode"` // block or warn, from policy
 	Status   Status    `json:"status"`
@@ -48,10 +52,23 @@ type Gate struct {
 	Findings []Finding `json:"findings,omitempty"`
 	Seconds  float64   `json:"seconds"`
 
-	// Only the criteria gate fills these in.
+	// Security only.
+	Cures []string `json:"cures,omitempty"` // serious known problems this change gets rid of
+
+	// Tickets only.
 	Claims []Claim `json:"claims,omitempty"` // what the ticket asked for, and whether it is shown
 	Kept   []Claim `json:"kept,omitempty"`   // promises already on the base branch
 	Basis  string  `json:"basis,omitempty"`  // hash of the criteria it was judged against
+}
+
+// Checks in the order they are reported, and the question each one answers.
+var Questions = []struct{ Name, Ask string }{
+	{"security", "Is what it brings in safe?"},
+	{"tests", "Do its tests prove it works?"},
+	{"tickets", "Does it do what was asked, and keep what was promised?"},
+	{"screens", "Does it work for someone using it?"},
+	{"cluster", "Will the cluster run it?"},
+	{"together", "Does it fit with the rest?"},
 }
 
 // Claim is one acceptance criterion and what the evidence says about it.
@@ -69,6 +86,7 @@ const (
 	Absent = "absent"  // nothing shows it
 	Broken = "broken"  // its test fails
 	Kept   = "kept"    // a promise that still holds
+	Unsure = "unsure"  // a promise whose test could not be run on the new code
 )
 
 // PR is one candidate change: a pull request, or a local branch.
@@ -81,48 +99,55 @@ type PR struct {
 	Head    string    `json:"head"`
 	Opened  time.Time `json:"opened"`
 	Verdict Status    `json:"verdict"`
-	Gates   []Gate    `json:"gates"`
+	Checks  []Check   `json:"checks"`
 }
 
 // Report is what `check` writes for one pull request.
 type Report struct {
-	Schema int    `json:"schema"`
-	Base   string `json:"base"`
-	Policy string `json:"policy"` // hash of the policy it was judged by
-	PR     PR     `json:"pr"`
+	Schema int       `json:"schema"`
+	Base   string    `json:"base"`
+	Policy string    `json:"policy"` // hash of the policy it was judged by
+	At     time.Time `json:"at"`     // advisories are published daily, so a result goes stale
+	PR     PR        `json:"pr"`
 }
 
-// Decide settles the gate's status from its findings and mode.
-func (g *Gate) Decide() {
-	if g.Status == Unknown || g.Status == Skipped {
+// Decide settles the check's status from its findings and mode.
+func (c *Check) Decide() {
+	if c.Status == Unknown || c.Status == Skipped {
 		return
 	}
-	g.Status = Pass
-	for _, f := range g.Findings {
-		if f.Waived != "" || f.Level == Info {
-			continue
-		}
-		if f.Level == Block && g.Mode == "block" {
-			g.Status = Blocked
+	c.Status = Pass
+	open := false
+	for _, f := range c.Findings {
+		switch {
+		case f.Waived != "" || f.Level == Info:
+		case f.Level == Block && c.Mode == "block":
+			c.Status = Blocked
 			return
+		case f.Level == Open:
+			open = true
+		default:
+			c.Status = Warned
 		}
-		g.Status = Warned
+	}
+	if open {
+		c.Status = Unknown
 	}
 }
 
-// Settle derives the pull request's verdict from its gates. A gate that could
+// Settle derives the pull request's verdict from its checks. One that could
 // not finish leaves the verdict unknown: silence is never a pass.
 func (p *PR) Settle() {
 	p.Verdict = Pass
 	unknown := false
-	for _, g := range p.Gates {
+	for _, c := range p.Checks {
 		switch {
-		case g.Status == Blocked:
+		case c.Status == Blocked:
 			p.Verdict = Blocked
 			return
-		case g.Status == Unknown && g.Mode == "block":
+		case c.Status == Unknown && c.Mode == "block":
 			unknown = true
-		case g.Status == Warned || g.Status == Unknown:
+		case c.Status == Warned || c.Status == Unknown:
 			p.Verdict = Warned
 		}
 	}
@@ -134,13 +159,13 @@ func (p *PR) Settle() {
 // Problems lists findings that count, most serious first.
 func (p *PR) Problems(l Level) []Finding {
 	var out []Finding
-	for _, g := range p.Gates {
-		for _, f := range g.Findings {
+	for _, c := range p.Checks {
+		for _, f := range c.Findings {
 			if f.Waived != "" {
 				continue
 			}
 			lv := f.Level
-			if lv == Block && g.Mode != "block" {
+			if lv != Info && c.Mode != "block" {
 				lv = Warn
 			}
 			if lv == l {
@@ -195,7 +220,7 @@ type Plan struct {
 	PRs       []PR       `json:"prs"`
 	Conflicts []Conflict `json:"conflicts"`
 	Slots     []Slot     `json:"slots"`
-	Pairs     int        `json:"pairs"`    // pairs Clash compared
+	Pairs     int        `json:"pairs"`    // pairs that were compared
 	Verify    []string   `json:"verify"`   // commands run after each merge
 	Verified  bool       `json:"verified"` // every step was merged and those commands passed
 	Tree      string     `json:"tree,omitempty"`
@@ -221,11 +246,11 @@ type Line struct {
 	PR    string `json:"pr,omitempty"`
 }
 
-// Gate returns one gate's result, or nil.
-func (p *PR) Gate(name string) *Gate {
-	for i := range p.Gates {
-		if p.Gates[i].Name == name {
-			return &p.Gates[i]
+// Check returns one check's result, or nil.
+func (p *PR) Check(name string) *Check {
+	for i := range p.Checks {
+		if p.Checks[i].Name == name {
+			return &p.Checks[i]
 		}
 	}
 	return nil
@@ -259,4 +284,30 @@ func (p *Plan) In(pl Place) []Slot {
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Order < out[j].Order })
 	return out
+}
+
+// Scan is every known problem in the packages a branch has locked.
+type Scan struct {
+	Schema   int            `json:"schema"`
+	Repo     string         `json:"repo"`
+	Branch   string         `json:"branch"`
+	Commit   string         `json:"commit"`
+	At       time.Time      `json:"at"`
+	Packages map[string]int `json:"packages"` // how many, by ecosystem
+	Findings []Finding      `json:"findings"`
+	Files    [][]string     `json:"files"` // the lockfiles behind each finding
+}
+
+// Count says how many findings are serious enough to block, and how many are not.
+func (s *Scan) Count() (serious, other int) {
+	for _, f := range s.Findings {
+		switch {
+		case f.Waived != "":
+		case f.Level == Block:
+			serious++
+		default:
+			other++
+		}
+	}
+	return
 }

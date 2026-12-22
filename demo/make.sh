@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds a small, made-up connected-TV ad server with fourteen open branches.
+# Builds a small, made-up connected-TV ad server with sixteen open branches.
 # Every branch passes its own tests. Usage: demo/make.sh [DIR]
 set -euo pipefail
 dir="${1:-/tmp/ctv-ad-server}"
@@ -7,7 +7,7 @@ dir="${1:-/tmp/ctv-ad-server}"
 mkdir -p "$dir" && cd "$dir"
 git init -q -b main
 git config user.email demo@example.com && git config commit.gpgsign false && git config core.hooksPath /dev/null
-mkdir -p src/lib k8s demo tv
+mkdir -p src/lib k8s tv
 day=1
 commit() { # name, message
   local at; at="2026-12-$(printf %02d $day)T09:00:00Z"
@@ -26,18 +26,11 @@ cat > package.json <<'X'
 X
 cat > seaworthy.json <<'X'
 {
-  "gates": {
-    "customs": { "mode": "block", "args": ["--registry-fixture", "demo/registry.json", "--now", "2026-12-14T09:00:00Z"] },
-    "watertight": { "mode": "block" },
-    "shipshape": { "mode": "block", "current": "1.35", "target": "1.36", "paths": ["k8s"] },
-    "edgehound": { "mode": "block" },
-    "criteria": { "mode": "block", "strict": true, "projects": ["ADS"], "run": "NODE_OPTIONS=--test-reporter=junit npm test -s" },
-    "clash": { "mode": "block" }
-  },
-  "verify": ["npm test"]
+  "tickets": { "projects": ["ADS"], "strict": true },
+  "kubernetes": { "from": "1.35", "to": "1.36", "paths": ["k8s"] },
+  "checks": { "screens": "block" }
 }
 X
-echo '{ "_comment": "Simulated registry data, so the demo is repeatable.", "packages": {}, "advisories": {} }' > demo/registry.json
 cat > src/lib/pricing.ts <<'X'
 /** Price in cents for a thousand views of a campaign's ad. */
 export function clearingPrice(cpm: number, liveSport: boolean): number {
@@ -364,5 +357,36 @@ test('[ADS-63.1] a pause ad appears after 5 seconds', () => {
 test('[ADS-63.2] it goes as soon as the viewer presses play', () => assert.equal(showPauseAd(60, true), false));
 X
 commit "Olga" "Show an ad when the viewer pauses (ADS-63)"
+
+open pia/clearer-names
+sed -i 's/mayRun/isAllowed/g' src/lib/eligible.ts src/lib/eligible.test.ts
+commit "Pia" "Rename mayRun to isAllowed"
+
+open quinn/campaign-tool
+cat > package.json <<'X'
+{
+  "name": "ctv-ad-server",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --no-warnings --experimental-strip-types --test \"src/**/*.test.ts\"" },
+  "dependencies": { "minimist": "1.2.5" }
+}
+X
+cat > src/lib/command.ts <<'X'
+import minimist from 'minimist';
+
+/** Reads "--cpm 2000 --live" from the command line of the campaign tool. */
+export function readCampaign(words: string[]): { cpm: number; live: boolean } {
+  const said = minimist(words, { boolean: ['live'] });
+  return { cpm: Number(said.cpm ?? 0), live: said.live };
+}
+X
+t > src/lib/command.test.ts <<'X'
+import { readCampaign } from './command.ts';
+
+test('reads a price and a flag', () => assert.deepEqual(readCampaign(['--cpm', '2000', '--live']), { cpm: 2000, live: true }));
+test('nothing said, nothing booked', () => assert.deepEqual(readCampaign([]), { cpm: 0, live: false }));
+X
+commit "Quinn" "Set up a campaign from the command line"
 git checkout -q main
-echo "$dir: fourteen open branches"
+echo "$dir: sixteen open branches"

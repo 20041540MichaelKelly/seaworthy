@@ -1,0 +1,18 @@
+{
+  "_comment": "A small copy of registry data, so the demo is repeatable.",
+  "packages": {
+    "npm:minimist": {
+      "exists": true,
+      "created": "2013-06-25T00:00:00Z",
+      "weekly_downloads": 50000000,
+      "maintainers": 1,
+      "repo": "https://github.com/minimistjs/minimist",
+      "versions": {
+        "1.2.5": {
+          "published": "2020-03-12T00:00:00Z"
+        }
+      }
+    }
+  },
+  "advisories": {}
+}

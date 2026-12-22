@@ -11,11 +11,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/20041540MichaelKelly/seaworthy/internal/checks"
 	"github.com/20041540MichaelKelly/seaworthy/internal/criteria"
-	"github.com/20041540MichaelKelly/seaworthy/internal/gates"
 	"github.com/20041540MichaelKelly/seaworthy/internal/gitx"
 	"github.com/20041540MichaelKelly/seaworthy/internal/model"
 	"github.com/20041540MichaelKelly/seaworthy/internal/policy"
+	"github.com/20041540MichaelKelly/seaworthy/internal/vuln"
 )
 
 // Options is what a run needs from the command line.
@@ -29,6 +30,7 @@ type Options struct {
 	First   []string       // pull requests asked to go first
 	QA      map[string]string
 	Tickets criteria.Book // nil when none were supplied
+	Known   vuln.Source   // nil means osv.dev
 	Workers int
 	Now     time.Time
 	Log     func(string, ...any)
@@ -42,6 +44,7 @@ type Session struct {
 	Policy  *policy.Policy
 	Notes   []string
 	modules string
+	shared  checks.Shared
 }
 
 // Open prepares a scratch clone and reads the policy from the base branch.
@@ -86,6 +89,7 @@ func Open(o Options) (*Session, func(), error) {
 			s.modules = nm
 		}
 	}
+	s.Policy.Detect(func(f string) ([]byte, bool) { return repo.Show(sha, f) })
 	return s, done, nil
 }
 
@@ -136,8 +140,8 @@ func (s *Session) Check(p *model.PR) error {
 		return err
 	}
 	defer done()
-	p.Gates = gates.Judge(gates.Context{Repo: repo, Base: mb, Head: p.Head, Policy: s.Policy, QA: s.QA[p.Name], Now: s.Now,
-		About: about(p), Tickets: s.Tickets, Modules: s.modules})
+	p.Checks = checks.Judge(checks.Context{Repo: repo, Base: mb, Head: p.Head, Policy: s.Policy, QA: s.QA[p.Name], Now: s.Now,
+		About: about(p), Tickets: s.Tickets, Modules: s.modules, Known: s.Known, Shared: &s.shared})
 	p.Settle()
 	return nil
 }
@@ -169,17 +173,20 @@ func (s *Session) earlier(p *model.PR) bool {
 	}
 	b, err := os.ReadFile(filepath.Join(s.Results, p.Head+".json"))
 	var r model.Report
-	if err != nil || json.Unmarshal(b, &r) != nil || r.PR.Head != p.Head || r.Policy != s.Policy.Hash() || len(r.PR.Gates) == 0 {
+	if err != nil || json.Unmarshal(b, &r) != nil || r.PR.Head != p.Head || r.Policy != s.Policy.Hash() || len(r.PR.Checks) == 0 {
 		return false
 	}
-	if c := s.Policy.Gates["criteria"]; c.Mode != "off" { // the ticket may have changed since
-		g := r.PR.Gate("criteria")
+	if s.Now.Sub(r.At) > 24*time.Hour && s.Policy.Mode("security") != "off" {
+		return false // new vulnerabilities are published every day
+	}
+	if ps := s.Policy.Projects(); len(ps) > 0 { // the ticket may have changed since
+		g := r.PR.Check("tickets")
 		mb, err := s.Repo.Git("merge-base", s.BaseSHA, p.Head)
-		if err != nil || g == nil || g.Basis != gates.Mentioned(s.Repo, mb, p.Head, about(p), c.Projects).Basis(s.Tickets) {
+		if err != nil || g == nil || g.Basis != checks.Mentioned(s.Repo, mb, p.Head, about(p), ps).Basis(s.Tickets) {
 			return false
 		}
 	}
-	p.Gates = r.PR.Gates
+	p.Checks = r.PR.Checks
 	p.Settle() // recomputed, never trusted
 	return true
 }
@@ -200,7 +207,7 @@ func (s *Session) Plan() (*model.Plan, error) {
 		}
 	}
 	sort.SliceStable(prs, func(i, j int) bool { return prs[i].Opened.Before(prs[j].Opened) })
-	plan := &model.Plan{Schema: 1, Repo: s.Name, Base: s.Base, BaseSHA: s.BaseSHA, At: s.Now.UTC(), Policy: s.Policy.Hash(), Notes: s.Notes, Verify: s.Policy.Verify}
+	plan := &model.Plan{Schema: 2, Repo: s.Name, Base: s.Base, BaseSHA: s.BaseSHA, At: s.Now.UTC(), Policy: s.Policy.Hash(), Notes: s.Notes, Verify: s.Policy.Verify}
 
 	var wg sync.WaitGroup
 	var mu sync.Mutex
@@ -234,13 +241,13 @@ func (s *Session) Plan() (*model.Plan, error) {
 			ready = append(ready, prs[i].Name)
 		}
 	}
-	mode, compared := s.Policy.Gates["clash"].Mode, true
+	mode, compared := s.Policy.Mode("together"), true
 	if mode != "off" && len(ready) > 1 {
 		s.Log("comparing %d ready pull requests with each other", len(ready))
-		cs, n, err := gates.Clash(s.Repo, "seaworthy-base", ready, s.modules, s.Policy.Gates["clash"].Args)
+		cs, n, err := checks.Together(s.Repo, "seaworthy-base", ready, s.modules, s.Policy.Projects())
 		if err != nil {
 			compared = false
-			plan.Notes = append(plan.Notes, "Clash could not compare the pull requests: "+err.Error())
+			plan.Notes = append(plan.Notes, "the pull requests could not be compared with each other: "+err.Error())
 		}
 		plan.Conflicts, plan.Pairs = cs, n
 	}
@@ -268,7 +275,7 @@ func (s *Session) place(plan *model.Plan, ready []string, compared bool) {
 	}
 	hits, stale := map[string]map[string]model.Conflict{}, map[string]string{}
 	stacked := s.stacks(plan, slots)
-	hard := s.Policy.Gates["clash"].Mode == "block"
+	hard := s.Policy.Mode("together") == "block"
 	for i := range plan.Conflicts {
 		c := &plan.Conflicts[i]
 		if c.A == "seaworthy-base" || c.B == "seaworthy-base" {
@@ -309,6 +316,8 @@ func (s *Session) place(plan *model.Plan, ready []string, compared bool) {
 		nd := Node{Name: n, Opened: plan.PR(n).Opened.Unix(), Weight: 1}
 		if first[n] {
 			nd.Weight = 1000
+		} else if c := plan.PR(n).Check("security"); c != nil && len(c.Cures) > 0 {
+			nd.Weight = 20 // it gets rid of a serious known problem
 		}
 		for m := range hits[n] {
 			nd.Hits = append(nd.Hits, m)
@@ -409,13 +418,16 @@ func (s *Session) stacks(plan *model.Plan, slots map[string]*model.Slot) map[str
 
 func firstProblem(p *model.PR) string {
 	bad := p.Problems(model.Block)
+	if len(bad) == 0 {
+		bad = p.Problems(model.Open)
+	}
 	if len(bad) > 0 {
 		if len(bad) > 1 {
 			return fmt.Sprintf("%s (and %d more)", bad[0].Title, len(bad)-1)
 		}
 		return bad[0].Title
 	}
-	for _, g := range p.Gates {
+	for _, g := range p.Checks {
 		if g.Status == model.Unknown && g.Mode == "block" {
 			return g.Name + ": " + g.Summary
 		}
@@ -436,13 +448,10 @@ func (s *Session) prove(plan *model.Plan, nodes []Node, pick []string, free func
 		return
 	}
 	defer done()
-	link := func() {
-		if s.modules != "" {
-			os.Symlink(s.modules, filepath.Join(wt.Dir, "node_modules"))
-		}
-	}
 	verify := func() (string, bool) {
-		link()
+		if err := checks.Prepare(wt.Dir, s.modules, s.Policy); err != nil {
+			return err.Error(), false
+		}
 		for _, cmd := range s.Policy.Verify {
 			res, err := gitx.Run(wt.Dir, time.Duration(s.Policy.Minutes)*time.Minute, []string{"CI=true"}, "sh", "-c", cmd)
 			if err != nil {
@@ -452,8 +461,8 @@ func (s *Session) prove(plan *model.Plan, nodes []Node, pick []string, free func
 				return fmt.Sprintf("`%s` did not finish in %d minutes", cmd, s.Policy.Minutes), false
 			}
 			if res.Code != 0 {
-				if bad := gates.Failing(wt.Dir, s.modules, s.Policy); len(bad) > 0 {
-					return "`" + cmd + "` fails on " + strings.Join(bad, " and "), false
+				if bad := checks.Failing(wt.Dir, s.Policy); len(bad) > 0 {
+					return strings.Join(bad, " and "), false
 				}
 				return "`" + cmd + "` fails", false
 			}
