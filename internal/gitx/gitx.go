@@ -135,11 +135,14 @@ func (r Repo) Worktree(sha string) (Repo, func(), error) {
 
 var secretish = regexp.MustCompile(`(?i)(token|secret|password|passwd|credential|api_?key|private_?key)`)
 
-// CleanEnv drops credentials before anything that may run pull request code.
+// CleanEnv blanks credentials before anything that may run pull request code.
+// They stay set but empty, because yarn and npm fail on an unset ${VAR} in .npmrc.
 func CleanEnv(extra ...string) []string {
 	var env []string
 	for _, kv := range os.Environ() {
-		if name, _, _ := strings.Cut(kv, "="); !secretish.MatchString(name) {
+		if name, _, _ := strings.Cut(kv, "="); secretish.MatchString(name) {
+			env = append(env, name+"=")
+		} else {
 			env = append(env, kv)
 		}
 	}
