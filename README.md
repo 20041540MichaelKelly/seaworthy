@@ -1,10 +1,14 @@
 # Seaworthy
 
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-176b45)](LICENSE) [![Release: v0.1.0](https://img.shields.io/badge/release-v0.1.0-14303f)](https://github.com/20041540MichaelKelly/seaworthy/releases/tag/v0.1.0) ![Runs on Linux and macOS](https://img.shields.io/badge/runs_on-Linux_%7C_macOS-4c6572)
+
 **Which open pull requests can merge right now, in what order, and what is stopping the rest?**
 
 Every pull request can be green and `main` can still break: a test that checks nothing, a package with a known hole, a manifest the next Kubernetes release refuses to run, two people fixing the same ticket in two places. Seaworthy asks six questions of each change, tries the merges for real, and gives one answer for the whole repository.
 
-[Watch the narrated demo](docs/demo.mp4) (3 min 10 s, recorded before the checks were joined up, so its screens look a little different)
+[![Seven moments from the demo: a betting ad in a children's show, sixteen pull requests that all pass their tests, and the five that can merge](docs/demo-preview.gif)](docs/demo.mp4)
+
+[Watch the demo](docs/demo.mp4), 3 min 37 s, narrated and captioned.
 
 ```
                           security   tests      tickets    screens    cluster    together
@@ -126,6 +130,8 @@ What it cannot do: tell whether a test truly captures the meaning of a sentence.
 
 Needs Linux or macOS, git 2.38+, Go 1.22+ and Node 22.5+.
 
+Download a build for Linux or macOS from the [releases page](https://github.com/20041540MichaelKelly/seaworthy/releases), or build it yourself. Go and Node are needed either way, because they run the parts it is built from.
+
 ```bash
 git clone https://github.com/20041540MichaelKelly/seaworthy && cd seaworthy
 go build -o seaworthy ./cmd/seaworthy
@@ -181,17 +187,17 @@ Everything has a default, so an empty file, or none, is already strict. Say only
 
 ## What it is built from
 
-| Part | Used for |
-|---|---|
-| [Shipshape Customs](https://github.com/20041540MichaelKelly/shipshape-customs) | security: where each package comes from |
-| Watertight | tests, and what a browser saw |
-| [Edgehound](https://github.com/20041540MichaelKelly/edgehound) | screens, when someone runs it |
-| [Shipshape](https://github.com/20041540MichaelKelly/shipshape) | cluster |
-| [Clash](https://github.com/20041540MichaelKelly/Clash) | together: what each pair does to the other |
-| [ctx-holder](https://github.com/20041540MichaelKelly/ctx-holder) | the code to read in a brief |
+| Part | Used for | Licence |
+|---|---|---|
+| [Shipshape Customs](https://github.com/20041540MichaelKelly/shipshape-customs) | security: where each package comes from | MIT |
+| Watertight | tests, and what a browser saw | MIT |
+| [Edgehound](https://github.com/20041540MichaelKelly/edgehound) | screens, when someone runs it | MIT |
+| [Shipshape](https://github.com/20041540MichaelKelly/shipshape) | cluster | AGPL-3.0 |
+| [Clash](https://github.com/20041540MichaelKelly/Clash) | together: what each pair does to the other | MIT |
+| [ctx-holder](https://github.com/20041540MichaelKelly/ctx-holder) | the code to read in a brief | MIT |
 
 Each is pinned by commit in [`tools.lock.json`](internal/tools/tools.lock.json) and runs as a separate program. Tickets, promises, renames, vulnerabilities, the merge order and its proof are Seaworthy's own.
 
 ## Licence
 
-MIT. The tools keep their own licences: Shipshape is AGPL-3.0 and the others are MIT. The board's typeface, B612, is under the SIL Open Font License.
+Seaworthy is [MIT](LICENSE), and its Go and shell files each say so in an [SPDX](https://spdx.dev) tag. The parts above keep their own licences and run as separate programs. The board's typeface, B612, is under the [SIL Open Font License](internal/render/fonts/LICENSE).
