@@ -221,7 +221,31 @@ func OneText(w io.Writer, p *model.PR, colour bool) {
 			}
 		}
 	}
+	if c := p.Check("effects"); c != nil {
+		blind(w, k, c)
+	}
 	fmt.Fprintf(w, "\n%s\n", k.c("1", Verdict(p)))
+}
+
+func blind(w io.Writer, k paint, c *model.Check) {
+	if len(c.Blind) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "\n%s\n", k.c("1", "Not followed"))
+	for _, b := range c.Blind {
+		fmt.Fprintf(w, "  %s\n", b)
+	}
+}
+
+// Effects writes one change's side effects on their own.
+func Effects(w io.Writer, title string, c *model.Check, colour bool) {
+	k := paint{colour}
+	fmt.Fprintf(w, "\n%s\n  %s  %s\n", k.c("1", title), k.c(hue[c.Status], pad(mark[c.Status], 4)), c.Summary)
+	for _, f := range c.Findings {
+		fmt.Fprintf(w, "\n  %s\n      at   %s\n      why  %s\n", f.Title, at(f), f.Detail)
+	}
+	blind(w, k, c)
+	fmt.Fprintln(w)
 }
 
 // Verdict is one pull request's result in one sentence.

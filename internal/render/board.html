@@ -86,7 +86,7 @@ code{font:.86rem/1.4 ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywher
 {{range must .}}<div class="f"><b class="block">{{.Title}}</b>{{if .File}}<p><code>{{at .}}</code></p>{{end}}{{with .Detail}}<p>{{.}}</p>{{end}}{{with .Fix}}<p>Fix: {{.}}</p>{{end}}</div>{{end}}
 {{range open .}}<div class="f"><b class="unknown">{{.Title}}</b>{{if .File}}<p><code>{{at .}}</code></p>{{end}}{{with .Detail}}<p>{{.}}</p>{{end}}{{with .Fix}}<p>Fix: {{.}}</p>{{end}}</div>{{end}}
 {{range look .}}<div class="f"><b class="warn">{{.Title}}</b>{{if .File}}<p><code>{{at .}}</code></p>{{end}}{{with .Detail}}<p>{{.}}</p>{{end}}{{with .Fix}}<p>Fix: {{.}}</p>{{end}}</div>{{end}}
-{{range .Checks}}<div class="f">{{ask .Name}} <span class="b">{{.Summary}}</span></div>{{end}}
+{{range .Checks}}<div class="f">{{ask .Name}} <span class="b">{{.Summary}}</span>{{range .Blind}}<p>Not followed: {{.}}</p>{{end}}</div>{{end}}
 </details>{{end}}{{end}}{{end}}
 {{range .Notes}}<p class="foot">{{.}}</p>{{end}}
 <p class="foot">A pass means the evidence held, not that no bug exists.</p>

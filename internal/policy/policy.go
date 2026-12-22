@@ -78,7 +78,7 @@ var (
 
 // Default is used when a repository has no policy file.
 func Default() *Policy {
-	return &Policy{Checks: map[string]string{"security": "block", "tests": "block", "tickets": "block", "screens": "warn", "cluster": "block", "together": "block"}, Vulnerabilities: "high", Minutes: 10}
+	return &Policy{Checks: map[string]string{"security": "block", "tests": "block", "tickets": "block", "effects": "warn", "screens": "warn", "cluster": "block", "together": "block"}, Vulnerabilities: "high", Minutes: 10}
 }
 
 // Mode is how strict a check is. Two need to be told something before they can run.
@@ -129,6 +129,9 @@ func Parse(b []byte) (*Policy, error) {
 		}
 		if rank(m) < 0 {
 			return bad("check %s is %q; use block, warn or off", name, m)
+		}
+		if name == "effects" && m == "off" {
+			return bad("effects always runs, because nobody can declare a side effect they have not noticed; use warn or block")
 		}
 		p.Checks[name] = m
 	}

@@ -99,7 +99,9 @@ func tickets(e *evidence) model.Check {
 				d += ": " + o.Why
 			}
 			d += "."
-			if x := e.proof.about(guard[file]); x != "" {
+			if x := e.moved(guard[file]); x != "" {
+				d += " For example, " + x
+			} else if x := e.proof.about(guard[file]); x != "" {
 				d += " For example, " + x
 			}
 			add("promise-broken", model.Block, file, "Breaks a promise already made, "+id+": "+p.Text, d,

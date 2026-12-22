@@ -4,18 +4,18 @@
 
 **Which open pull requests can merge right now, in what order, and what is stopping the rest?**
 
-Every pull request can be green and `main` can still break: a test that checks nothing, a package with a known hole, a manifest the next Kubernetes release refuses to run, two people fixing the same ticket in two places. Seaworthy asks six questions of each change, tries the merges for real, and gives one answer for the whole repository.
+Every pull request can be green and `main` can still break: a test that checks nothing, a package with a known hole, a manifest the next Kubernetes release refuses to run, two people fixing the same ticket in two places. Seaworthy asks seven questions of each change, tries the merges for real, and gives one answer for the whole repository.
 
 [![Seven moments from the demo: a betting ad in a children's show, sixteen pull requests that all pass their tests, and the five that can merge](docs/demo-preview.gif)](docs/demo.mp4)
 
-[Watch the demo](docs/demo.mp4), 3 min 37 s, narrated and captioned.
+[Watch the demo](docs/demo.mp4), 3 min 37 s, narrated and captioned. It was recorded before the effects check was added, so it shows six questions, not seven.
 
 ```
-                          security   tests      tickets    screens    cluster    together
-  ana/live-sport-price    pass       look       pass       -          -          pass
-  eve/make-goods          pass       STOP       pass       -          -          -
-  noel/fill-kids-slots    pass       pass       STOP       -          -          -
-  quinn/campaign-tool     STOP       pass       pass       -          -          -
+                          security   tests      effects    tickets    screens    cluster    together
+  ana/live-sport-price    pass       look       look       pass       -          -          pass
+  eve/make-goods          pass       STOP       -          pass       -          -          -
+  noel/fill-kids-slots    pass       pass       look       STOP       -          -          -
+  quinn/campaign-tool     STOP       pass       -          pass       -          -          -
   ...
 
 5 of 16 pull requests can merge now, in this order.
@@ -43,12 +43,13 @@ Needs a fix
 
 That is the demo in [`demo/make.sh`](demo/make.sh), a made-up connected-TV ad server. All sixteen branches pass their own tests.
 
-## Six questions, one case
+## Seven questions, one case
 
 | Check | Question |
 |---|---|
 | security | Is what it brings in safe? |
 | tests | Do its tests prove it works? |
+| effects | What else did it change? |
 | tickets | Does it do what was asked, and keep what was promised? |
 | screens | Does it work for someone using it? |
 | cluster | Will the cluster run it? |
@@ -63,6 +64,33 @@ The checks work on one shared case, in this order, and each uses what the ones b
 - **Only sound changes are compared with each other.** Sixteen pull requests make 120 pairs. Eight were sound alone, so 28 were compared.
 - **The merge order catches what pairs cannot.** The bumper, the promo and the end card fit a two-minute break in any pair and overrun it together. Only merging them in turn shows that.
 - **A security fix goes first.** When two changes cannot both go in, the one that gets rid of a serious vulnerability wins.
+
+## What else did it change?
+
+A pull request says what it edits. It does not say what else moves as a result. In the demo, Ana raises the live sport price, and every test passes:
+
+```
+Changing `clearingPrice` also changes `invoiceCpm`, which it does not edit
+    invoiceCpm(2000, true) gave "$20.00" and now gives "$25.00"
+```
+
+**This check always runs**, whether or not anyone wrote acceptance criteria. It can warn or block, but not be switched off, because nobody can declare a side effect they have not noticed.
+
+1. It finds every file that depends on the change, through relative imports, `tsconfig` paths and your own workspace packages.
+2. It runs your existing tests on the old code and the new, with every function in those files watched. The tests exercise the code; they do not judge it. Tests that cannot notice the change are left out.
+3. The old code is run twice. Anything that differs between those two runs, such as a time or a random id, varies on its own and is ignored.
+4. It asks functions a few more questions than your tests did, using values your tests gave to a parameter of the same name. It only does this for code that works things out from its arguments, never for anything that could touch a disk, a clock or a network.
+5. It groups what moved by the edit that caused it, and lists what it could not follow.
+
+It works for JavaScript and TypeScript, and needs no setup. It has been tried with Node's own test runner, Vitest and Jest. To see what it would have said about changes you have already merged:
+
+```bash
+seaworthy effects COMMIT COMMIT ...
+```
+
+That compares each commit with the one before it, and needs none of the other parts. It runs their code, so use it on history you trust.
+
+It sees only what your tests reach. It does not follow changes into a database, a queue, another repository, or what an upgraded package does differently, and it does not watch functions made inside other functions. Python and Go are not followed yet.
 
 ## Security
 
@@ -138,7 +166,7 @@ go build -o seaworthy ./cmd/seaworthy
 demo/run.sh
 ```
 
-It took under three minutes on two cores. The parts it is built from are fetched the first time they are needed. One of them, Watertight, is in a private repository for now, so this needs git access to it. Package data in the demo is a saved copy, so the result is the same every time.
+It took about three minutes on two cores. The parts it is built from are fetched the first time they are needed. One of them, Watertight, is in a private repository for now, so this needs git access to it. Package data in the demo is a saved copy, so the result is the same every time.
 
 On your own repository, run `seaworthy plan` from the checkout. It judges every local branch, works in a scratch clone and leaves yours alone.
 
@@ -173,7 +201,7 @@ Everything has a default, so an empty file, or none, is already strict. Say only
 }
 ```
 
-`tickets` and `cluster` need to be told something before they can run, so they stay off until you fill in `tickets` and `kubernetes`. `checks` sets any check to `block`, `warn` or `off`; all block except `screens`, which warns. `verify` lists what must pass after each merge, and is found for you in Node, Go and Python projects. `prepare` lists what to run in each fresh checkout before its tests, for files git does not keep, such as `["yarn build:shared", "npx prisma generate"]`. An unknown key is an error, so a typo cannot switch a check off.
+`tickets` and `cluster` need to be told something before they can run, so they stay off until you fill in `tickets` and `kubernetes`. `checks` sets any check to `block`, `warn` or `off`; all block except `screens` and `effects`, which warn. `verify` lists what must pass after each merge, and is found for you in Node, Go and Python projects. `prepare` lists what to run in each fresh checkout before its tests, for files git does not keep, such as `["yarn build:shared", "npx prisma generate"]`. An unknown key is an error, so a typo cannot switch a check off.
 
 ## What it does not do
 

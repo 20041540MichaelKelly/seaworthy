@@ -33,6 +33,7 @@ const help = `seaworthy: which pull requests can merge now, in what order, and w
   seaworthy plan                  judge every open branch and work out what can merge
   seaworthy check  [--head REF]   judge one branch on its own
   seaworthy brief  BRANCH         write a ready-to-start task for a branch that cannot merge
+  seaworthy effects COMMIT...     what past changes moved without editing it (or --head BRANCH)
   seaworthy scan                  look for known vulnerabilities in everything in use
   seaworthy tickets KEY...        read acceptance criteria from Jira and list what must be shown
   seaworthy board  PLAN.json...   one page for one repository, or for all of them
@@ -49,7 +50,7 @@ func main() {
 		fmt.Println(help)
 		return
 	}
-	cmds := map[string]func([]string) (int, error){"setup": setup, "init": initRepo, "check": check, "plan": plan, "brief": briefCmd, "board": board, "collect": collect, "post": post, "tickets": ticketsCmd, "scan": scanCmd, "version": versionCmd}
+	cmds := map[string]func([]string) (int, error){"setup": setup, "init": initRepo, "check": check, "plan": plan, "brief": briefCmd, "board": board, "collect": collect, "post": post, "tickets": ticketsCmd, "scan": scanCmd, "effects": effectsCmd, "version": versionCmd}
 	f, ok := cmds[os.Args[1]]
 	if !ok {
 		fmt.Fprintf(os.Stderr, "seaworthy: no command called %q\n\n%s\n", os.Args[1], help)
