@@ -19,6 +19,7 @@ import (
 	"github.com/20041540MichaelKelly/seaworthy/internal/criteria"
 	"github.com/20041540MichaelKelly/seaworthy/internal/effects"
 	"github.com/20041540MichaelKelly/seaworthy/internal/gitx"
+	"github.com/20041540MichaelKelly/seaworthy/internal/kind"
 	"github.com/20041540MichaelKelly/seaworthy/internal/model"
 	"github.com/20041540MichaelKelly/seaworthy/internal/policy"
 	"github.com/20041540MichaelKelly/seaworthy/internal/tools"
@@ -39,6 +40,8 @@ type Context struct {
 	Modules string        // node_modules to borrow
 	Known   vuln.Source   // nil means osv.dev
 	Shared  *Shared       // nil means nothing is shared
+
+	Evidence string // where to keep the evidence of a trial, if anywhere
 }
 
 // Shared holds work that several pull requests from the same commit repeat.
@@ -83,6 +86,14 @@ type evidence struct {
 
 	proof *proof         // Watertight's report
 	moves []effects.Move // functions that answer differently now
+
+	sort     *kind.Kind      // what kind of change this is
+	commands string          // what command checks that held in a trial ran
+	tried    map[string]bool // criteria shown by running old and new side by side
+
+	diff      *effects.Change // the change as the effects package sees it
+	diffTests map[string][2][]byte
+	diffErr   error
 }
 
 var own = regexp.MustCompile(`^(seaworthy\.json|\.customs\.yml|\.github/workflows/seaworthy[^/]*)$`)
@@ -95,13 +106,24 @@ func Judge(c Context) []model.Check {
 	}
 	e := &evidence{Context: c, files: files}
 	out := []model.Check{rules(files)}
+	out[0].Kind = e.kind().Name()
+	if s := e.kind().Say(); s != "" {
+		out[0].Summary = out[0].Kind + " change (" + s + "), " + out[0].Summary
+	} else {
+		out[0].Summary = out[0].Kind + ", " + out[0].Summary
+	}
 	// The order matters: later checks use what earlier ones found.
 	for _, x := range []struct {
 		name string
 		do   func(*evidence) model.Check
-	}{{"security", security}, {"tests", tests}, {"effects", sideEffects}, {"tickets", tickets}, {"screens", screens}, {"cluster", cluster}} {
+	}{{"security", security}, {"tests", tests}, {"effects", sideEffects}, {"trial", trial}, {"tickets", tickets}, {"cluster", cluster}} {
 		mode := c.Policy.Mode(x.name)
 		if mode == "off" {
+			if x.name == "cluster" && c.Policy.Checks["cluster"] != "off" {
+				if r, say := undeployed(e); say {
+					out = append(out, r)
+				}
+			}
 			continue
 		}
 		t := time.Now()

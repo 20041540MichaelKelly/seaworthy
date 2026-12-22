@@ -71,6 +71,7 @@ code{font:.86rem/1.4 ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywher
 <li class="stop"><span class="n">{{.Slot.Order}}</span>
 <span class="t">{{if .PR.URL}}<a href="{{.PR.URL}}">{{num .PR}} {{.PR.Title}}</a>{{else}}{{.PR.Title}}{{end}}</span>
 <span class="b">{{.PR.Name}}{{with .PR.Author}}, {{.}}{{end}}</span>
+{{with .PR.Check "cluster"}}{{with .Blind}}<p>{{len .}} deployment {{if eq (len .) 1}}file{{else}}files{{end}} not checked</p>{{end}}{{end}}
 {{range .Tied}}<div class="tied"><span class="w">Waits for this</span><span class="t">{{if .PR.URL}}<a href="{{.PR.URL}}">{{num .PR}} {{.PR.Title}}</a>{{else}}{{.PR.Title}}{{end}}</span><span class="b">{{.PR.Name}}{{with .PR.Author}}, {{.}}{{end}}</span><p>{{.Slot.Reason}}</p></div>{{end}}
 </li>{{end}}</ol></div>{{end}}
 {{if .Fix}}<h2>Needs a fix first</h2><div class="land"><ul>{{range .Fix}}<li><span class="t">{{if .PR.URL}}<a href="{{.PR.URL}}">{{num .PR}} {{.PR.Title}}</a>{{else}}{{.PR.Title}}{{end}}</span><span class="b">{{.PR.Name}}{{with .PR.Author}}, {{.}}{{end}}</span><p class="why">{{.Slot.Reason}}</p></li>{{end}}</ul></div>{{end}}
@@ -79,14 +80,14 @@ code{font:.86rem/1.4 ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywher
 {{if .Soft}}<h2>For a person to confirm</h2><ul class="plain">{{range .Soft}}<li><span class="t">{{.A}} with {{.B}}</span><p>{{.Title}}</p></li>{{end}}</ul>{{end}}
 {{if .PRs}}<h2>Every question, every pull request</h2>
 <div class="scroll"><table><thead><tr><th>Pull request</th>{{range .Checks}}<th title="{{ask .}}">{{title .}}</th>{{end}}</tr></thead><tbody>
-{{range $i, $_ := .PRs}}{{$pr := $p.PR (index $p.PRs $i).Name}}<tr><td>{{$pr.Name}}</td>{{range $p.Checks}}{{$g := cell $p.Plan $pr .}}<td class="s {{$g.Status}}" title="{{$g.Summary}}">{{word $g.Status}}</td>{{end}}</tr>
+{{range $i, $_ := .PRs}}{{$pr := $p.PR (index $p.PRs $i).Name}}<tr><td>{{$pr.Name}}{{with $pr.Kind}}<br><span class="b">{{.}}</span>{{end}}</td>{{range $p.Checks}}{{$g := cell $p.Plan $pr .}}<td class="s {{$g.Status}}" title="{{$g.Summary}}">{{word $g.Status}}</td>{{end}}</tr>
 {{end}}</tbody></table></div>
 <h2>What was found</h2>
-{{range $i, $_ := .PRs}}{{with $p.PR (index $p.PRs $i).Name}}<details><summary>{{.Title}} <span>{{.Name}}, {{len (must .)}} to fix, {{with len (open .)}}{{.}} not proven, {{end}}{{len (look .)}} to look at</span></summary>
+{{range $i, $_ := .PRs}}{{with $p.PR (index $p.PRs $i).Name}}<details><summary>{{.Title}} <span>{{.Name}}, {{with .Kind}}{{.}}, {{end}}{{len (must .)}} to fix, {{with len (open .)}}{{.}} not proven, {{end}}{{len (look .)}} to look at</span></summary>
 {{range must .}}<div class="f"><b class="block">{{.Title}}</b>{{if .File}}<p><code>{{at .}}</code></p>{{end}}{{with .Detail}}<p>{{.}}</p>{{end}}{{with .Fix}}<p>Fix: {{.}}</p>{{end}}</div>{{end}}
 {{range open .}}<div class="f"><b class="unknown">{{.Title}}</b>{{if .File}}<p><code>{{at .}}</code></p>{{end}}{{with .Detail}}<p>{{.}}</p>{{end}}{{with .Fix}}<p>Fix: {{.}}</p>{{end}}</div>{{end}}
 {{range look .}}<div class="f"><b class="warn">{{.Title}}</b>{{if .File}}<p><code>{{at .}}</code></p>{{end}}{{with .Detail}}<p>{{.}}</p>{{end}}{{with .Fix}}<p>Fix: {{.}}</p>{{end}}</div>{{end}}
-{{range .Checks}}<div class="f">{{ask .Name}} <span class="b">{{.Summary}}</span>{{range .Blind}}<p>Not followed: {{.}}</p>{{end}}</div>{{end}}
+{{range .Checks}}<div class="f">{{ask .Name}} <span class="b">{{.Summary}}</span>{{range .Blind}}<p>Not checked: {{.}}</p>{{end}}</div>{{end}}
 </details>{{end}}{{end}}{{end}}
 {{range .Notes}}<p class="foot">{{.}}</p>{{end}}
 <p class="foot">A pass means the evidence held, not that no bug exists.</p>

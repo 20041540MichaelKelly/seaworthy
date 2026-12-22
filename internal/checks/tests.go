@@ -62,7 +62,7 @@ func prove(c Context) (*proof, error) {
 func belongs(gate string) string {
 	switch gate {
 	case "probes", "visual":
-		return "screens"
+		return "trial"
 	case "spec":
 		return "tickets"
 	}
@@ -79,6 +79,9 @@ func (p *proof) findings(check string) (out []model.Finding) {
 		}
 		add := func(items []proofItem, lv model.Level) {
 			for _, f := range items {
+				if strings.Contains("/"+f.Path, "/.exhibit/") { // a script that belongs to a case is not part of the product
+					continue
+				}
 				d := ""
 				if f.Before != "" && g.ID == "mutation" {
 					d = "Changing `" + f.Before + "` to `" + f.After + "` breaks no test."

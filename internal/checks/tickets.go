@@ -160,11 +160,13 @@ func tickets(e *evidence) model.Check {
 		hand := byHand(c.QA, c.Head)
 		for _, a := range asked {
 			o, cl := after[a.ID], model.Claim{ID: a.ID, Text: a.Text, State: model.Shown}
-			name := fmt.Sprintf("Name a test \"[%s] %s\", or have someone try it and record it.", a.ID, a.Text)
+			name := fmt.Sprintf("Name a test \"[%s] %s\", or give \"criterion\": \"%s\" to a check in an Exhibit case.", a.ID, a.Text, a.ID)
 			switch {
 			case o.Fail > 0:
 				cl.State = model.Broken
 				add("criterion-fails", model.Block, "", a.ID+" is not met: "+a.Text, strings.TrimSpace("Its test fails. "+o.Why), "Fix the code. If the ticket is wrong, change the ticket.")
+			case !o.OK() && e.tried[a.ID]:
+				cl.State = model.Tried
 			case !o.OK() && hand[a.ID]:
 				cl.State = model.ByHand
 			case !o.OK():
@@ -201,7 +203,7 @@ func tickets(e *evidence) model.Check {
 	}
 	n := 0
 	for _, a := range out.Claims {
-		if a.State == model.Shown || a.State == model.ByHand {
+		if a.State == model.Shown || a.State == model.ByHand || a.State == model.Tried {
 			n++
 		}
 	}

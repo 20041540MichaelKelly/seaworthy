@@ -24,8 +24,9 @@ var lockfile []byte
 type Tool struct {
 	Repo    string `json:"repo"`
 	Commit  string `json:"commit"`
-	Build   string `json:"build,omitempty"`  // Go package to build
-	Script  string `json:"script,omitempty"` // or Node entry point
+	Build   string `json:"build,omitempty"`   // Go package to build
+	Script  string `json:"script,omitempty"`  // or Node entry point
+	Package string `json:"package,omitempty"` // an npm package it can use, at an exact version
 	Licence string `json:"licence"`
 }
 
@@ -144,6 +145,10 @@ func Install(name string) error {
 		if err := run(s[0], s[1:]...); err != nil {
 			return err
 		}
+	}
+	if t.Package != "" {
+		// Only part of what it does needs this, and it says so itself when it is missing.
+		run("npm", "install", "--no-save", "--no-package-lock", "--ignore-scripts", "--no-audit", "--no-fund", t.Package)
 	}
 	os.RemoveAll(dst)
 	return os.Rename(tmp, dst)

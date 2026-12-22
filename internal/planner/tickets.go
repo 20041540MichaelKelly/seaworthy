@@ -103,7 +103,7 @@ func (s *Session) tickets(plan *model.Plan) {
 }
 
 func score(plan *model.Plan, pr string, c model.Claim) int {
-	n := map[string]int{model.Shown: 2, model.ByHand: 2, model.Doubt: 1}[c.State]
+	n := map[string]int{model.Shown: 2, model.ByHand: 2, model.Tried: 2, model.Doubt: 1}[c.State]
 	if s := plan.Slot(pr); s != nil && s.Place == model.Merge {
 		n += 3
 	}
@@ -122,6 +122,9 @@ func progress(plan *model.Plan, pr string, c model.Claim) (bool, string) {
 	how := "shown by a test"
 	if c.State == model.ByHand {
 		how = "tried by hand"
+	}
+	if c.State == model.Tried {
+		how = "shown by running old and new"
 	}
 	s := plan.Slot(pr)
 	switch {

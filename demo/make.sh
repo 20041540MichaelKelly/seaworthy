@@ -29,7 +29,7 @@ cat > seaworthy.json <<'X'
 {
   "tickets": { "projects": ["ADS"], "strict": true },
   "kubernetes": { "from": "1.35", "to": "1.36", "paths": ["k8s"] },
-  "checks": { "screens": "block" }
+  "checks": { "trial": "block" }
 }
 X
 cat > src/lib/pricing.ts <<'X'

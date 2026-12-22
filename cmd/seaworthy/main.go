@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/20041540MichaelKelly/seaworthy/internal/brief"
+	"github.com/20041540MichaelKelly/seaworthy/internal/checks"
 	"github.com/20041540MichaelKelly/seaworthy/internal/criteria"
 	"github.com/20041540MichaelKelly/seaworthy/internal/github"
 	"github.com/20041540MichaelKelly/seaworthy/internal/gitx"
@@ -46,11 +47,12 @@ For scan: 0 nothing serious, 1 something to fix, 2 could not run.
 Plan exits 0 when it finished, whatever it found, and 2 when it could not.`
 
 func main() {
+	checks.Self = func() string { p, _ := os.Executable(); return p }
 	if len(os.Args) < 2 || os.Args[1] == "help" || os.Args[1] == "-h" || os.Args[1] == "--help" {
 		fmt.Println(help)
 		return
 	}
-	cmds := map[string]func([]string) (int, error){"setup": setup, "init": initRepo, "check": check, "plan": plan, "brief": briefCmd, "board": board, "collect": collect, "post": post, "tickets": ticketsCmd, "scan": scanCmd, "effects": effectsCmd, "version": versionCmd}
+	cmds := map[string]func([]string) (int, error){"setup": setup, "init": initRepo, "check": check, "plan": plan, "brief": briefCmd, "board": board, "collect": collect, "post": post, "tickets": ticketsCmd, "scan": scanCmd, "effects": effectsCmd, "prepare": prepareCmd, "version": versionCmd}
 	f, ok := cmds[os.Args[1]]
 	if !ok {
 		fmt.Fprintf(os.Stderr, "seaworthy: no command called %q\n\n%s\n", os.Args[1], help)
@@ -142,7 +144,7 @@ func check(args []string) (int, error) {
 	fs, c := flags("check"), common{}
 	c.add(fs)
 	head := fs.String("head", "HEAD", "branch or commit to judge")
-	qa := fs.String("qa", "", "exploratory test run for this change, from Edgehound")
+	qa := fs.String("qa", "", "a run made on your own machine: an Exhibit evidence folder, or an Edgehound run")
 	about := fs.String("about", "", "branch name and title, to find the ticket when --head is a commit")
 	out := fs.String("out", "", "also write report.json and report.md to this directory")
 	if err := fs.Parse(args); err != nil {
@@ -151,6 +153,9 @@ func check(args []string) (int, error) {
 	o, err := c.options()
 	if err != nil {
 		return 2, err
+	}
+	if *out != "" {
+		o.Evidence = filepath.Join(*out, "evidence")
 	}
 	s, done, err := planner.Open(o)
 	if err != nil {
@@ -205,7 +210,7 @@ func plan(args []string) (int, error) {
 	c.add(fs)
 	var first, qa list
 	fs.Var(&first, "first", "branch that should go first if it is ready (repeatable)")
-	fs.Var(&qa, "qa", "BRANCH=DIR, an exploratory test run for a branch, from Edgehound (repeatable)")
+	fs.Var(&qa, "qa", "BRANCH=DIR, a run made on your own machine, from Exhibit or Edgehound (repeatable)")
 	prs := fs.String("prs", "", "JSON list of pull requests, from `seaworthy collect` (default: every local branch)")
 	results := fs.String("results", "", "directory of earlier check results, from `seaworthy collect`")
 	name := fs.String("name", "", "repository name to show")
@@ -218,6 +223,9 @@ func plan(args []string) (int, error) {
 		return 2, err
 	}
 	o.First, o.Results, o.Name = first, *results, *name
+	if *out != "" {
+		o.Evidence = filepath.Join(*out, "evidence")
+	}
 	o.Log = func(f string, a ...any) { fmt.Fprintf(os.Stderr, "  "+f+"\n", a...) }
 	for _, x := range qa {
 		b, d, ok := strings.Cut(x, "=")

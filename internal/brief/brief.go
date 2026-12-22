@@ -90,7 +90,8 @@ func Write(dir string, p *model.Plan, name string, budget int) (string, error) {
 	if pr.Number > 0 {
 		target = fmt.Sprintf("#%d", pr.Number)
 	}
-	fmt.Fprintf(&o, "\nTo explore it by hand first, run `/edgehound:review-pr %s` in Claude Code.\n", target)
+	o.WriteString("- If the fix changes what someone sees or what a server answers, there is a case for it in `.exhibit/cases/`: wrong on the old code, right on the new. `/exhibit:prove-fix` in Claude Code writes one.\n")
+	fmt.Fprintf(&o, "\nTo look for other problems first, run `/edgehound:review-pr %s` in Claude Code.\n", target)
 	return o.String(), nil
 }
 
