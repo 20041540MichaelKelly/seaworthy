@@ -15,6 +15,7 @@ func TestParseRejectsMistakes(t *testing.T) {
 	for name, in := range map[string]string{
 		"typo in a key":        `{"check":{"tests":"block"}}`,
 		"unknown check":        `{"checks":{"test":"block"}}`,
+		"effects off":          `{"checks":{"effects":"off"}}`,
 		"unknown mode":         `{"checks":{"tests":"blok"}}`,
 		"the old layout":       `{"gates":{"clash":{"mode":"block"}}}`,
 		"no versions":          `{"kubernetes":{"from":"1.35"}}`,
@@ -38,7 +39,7 @@ func TestAnEmptyPolicyIsStrict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for c, want := range map[string]string{"security": "block", "tests": "block", "together": "block", "screens": "warn", "tickets": "off", "cluster": "off"} {
+	for c, want := range map[string]string{"security": "block", "tests": "block", "together": "block", "effects": "warn", "screens": "warn", "tickets": "off", "cluster": "off"} {
 		if p.Mode(c) != want {
 			t.Errorf("%s is %s, want %s", c, p.Mode(c), want)
 		}

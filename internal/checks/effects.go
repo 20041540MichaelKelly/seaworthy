@@ -1,0 +1,403 @@
+// SPDX-License-Identifier: MIT
+
+package checks
+
+import (
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/20041540MichaelKelly/seaworthy/internal/effects"
+	"github.com/20041540MichaelKelly/seaworthy/internal/gitx"
+	"github.com/20041540MichaelKelly/seaworthy/internal/model"
+	"github.com/20041540MichaelKelly/seaworthy/internal/rename"
+)
+
+// ---- Effects: what else did it change? ----
+
+const mostFiles = 400
+
+var (
+	prose  = regexp.MustCompile(`(?i)\.(md|mdx|txt|png|jpe?g|gif|svg|ico|webp|mp4|pdf|woff2?|snap)$|(^|/)(LICENSE|CODEOWNERS|\.gitignore|\.editorconfig)$|^\.github/|^seaworthy\.json$`)
+	others = regexp.MustCompile(`\.(go|py|rb|java|kt|cs|php|rs|swift|scala)$`)
+	pinned = regexp.MustCompile(`(^|/)(package(-lock)?\.json|pnpm-lock\.yaml|yarn\.lock)$`)
+)
+
+// sideEffects follows a change to everything that depends on it. The project's
+// own tests are run on the old code and the new with every function in reach
+// being watched. They are used to exercise the code, not to judge it: a test
+// that passes can still show that an answer moved.
+func sideEffects(e *evidence) model.Check {
+	if e.unsafe != "" {
+		return failed("not run, because %s", e.unsafe)
+	}
+	out := model.Check{}
+	c, tests, err := e.change()
+	if err != nil {
+		return failed("%v", err)
+	}
+	for _, f := range e.files {
+		switch {
+		case effects.Code(f) || testFile.MatchString(f) || prose.MatchString(f):
+		case pinned.MatchString(f):
+			out.Blind = append(out.Blind, f+": what its package changes do")
+		case others.MatchString(f):
+			out.Blind = append(out.Blind, f+": only JavaScript and TypeScript can be followed so far")
+		case strings.HasSuffix(f, ".json") && len(c.Changed) > 0:
+		default:
+			out.Blind = append(out.Blind, f+" is not code this can follow")
+		}
+	}
+	if len(c.Changed) == 0 {
+		out.Status, out.Summary = model.Skipped, "edits no existing JavaScript or TypeScript"
+		return out
+	}
+	files := c.Watchable()
+	if len(files) == 0 {
+		out.Status, out.Summary = model.Skipped, "nothing that depends on it can be watched"
+		return out
+	}
+	if n := len(files) - mostFiles; n > 0 {
+		out.Blind = append(out.Blind, fmt.Sprintf("the %d files furthest from the change; the nearest %d were followed", n, mostFiles))
+		files = files[:mostFiles]
+	}
+	before, after, moves, err := e.compare(c, files, tests)
+	if err != nil {
+		out.Status, out.Summary = model.Unknown, err.Error()
+		return out
+	}
+	e.moves = moves
+	unseen := c.Unseen(before, after)
+	for i, u := range unseen {
+		if i == 8 {
+			out.Blind = append(out.Blind, fmt.Sprintf("%d more functions no test reaches", len(unseen)-i))
+			break
+		}
+		out.Blind = append(out.Blind, u+": it uses what changed, and no test reaches it")
+	}
+	var far []effects.Move
+	for _, m := range moves {
+		if !m.Edited {
+			far = append(far, m)
+		}
+	}
+	out.Findings = causes(far)
+	n := 0
+	for k := range before.Calls {
+		if len(after.Calls[c.Key(k)]) > 0 {
+			n++
+		}
+	}
+	switch {
+	case n == 0:
+		out.Status, out.Summary = model.Unknown, "no test reaches the code it edits or anything that uses it"
+	case len(far) == 0:
+		out.Summary = "watched " + plural(n, "function") + " in " + plural(len(files), "file") + ", and nothing else moved"
+	case len(far) == 1:
+		out.Summary = "1 function it does not edit answers differently"
+	default:
+		out.Summary = fmt.Sprintf("%d functions it does not edit answer differently", len(far))
+	}
+	return out
+}
+
+func answer(m effects.Move) string {
+	short := func(s string, n int) string {
+		if r := []rune(s); len(r) > n {
+			return string(r[:n-1]) + "…"
+		}
+		return s
+	}
+	b, a := m.Before, m.After
+	if len(b) > 90 || len(a) > 90 { // show where they part
+		i := 0
+		for i < len(b) && i < len(a) && b[i] == a[i] {
+			i++
+		}
+		if i > 30 {
+			i -= 20
+			b, a = "…"+strings.ToValidUTF8(b[i:], ""), "…"+strings.ToValidUTF8(a[i:], "")
+		}
+	}
+	const input = "changes its input to "
+	if strings.HasPrefix(m.Before, input) && strings.HasPrefix(m.After, input) && strings.HasPrefix(b, input) {
+		return fmt.Sprintf("%s(%s) turned that into %s and now into %s", m.Name, short(m.Given, 90), short(b[len(input):], 90), short(a[len(input):], 90))
+	}
+	return fmt.Sprintf("%s(%s) gave %s and now gives %s", m.Name, short(m.Given, 90), short(b, 90), short(a, 90))
+}
+
+// causes groups what moved by the edit it traces back to: one changed number
+// can move a dozen functions, and that is one thing to look at, not twelve.
+func causes(far []effects.Move) (out []model.Finding) {
+	by, order := map[string][]effects.Move{}, []string{}
+	for _, m := range far {
+		if by[m.Root] == nil {
+			order = append(order, m.Root)
+		}
+		by[m.Root] = append(by[m.Root], m)
+	}
+	for _, root := range order {
+		ms := by[root]
+		sort.SliceStable(ms, func(i, j int) bool { return ms[i].Last && !ms[j].Last }) // the far end says most about the effect
+		what := "This change"
+		if root != "" {
+			what = "Changing `" + root + "`"
+		}
+		f := model.Finding{Rule: "side-effect", Level: model.Block, File: ms[0].File,
+			Title: what + " also changes `" + ms[0].Name + "`, which it does not edit",
+			Fix:   "If that is meant, say so in the pull request. If not, it is a side effect."}
+		if len(ms) > 1 {
+			f.Title = fmt.Sprintf("%s also changes what %d functions give, and it does not edit them", what, len(ms))
+			f.Fix = strings.Replace(f.Fix, "that is", "they are", 1)
+			f.Fix = strings.Replace(f.Fix, "it is a side effect", "they are side effects", 1)
+		}
+		var said, rest []string
+		for i, m := range ms {
+			if i < 3 {
+				said = append(said, answer(m)+".")
+			} else {
+				rest = append(rest, "`"+m.Name+"`")
+			}
+		}
+		f.Detail = strings.Join(said, " ")
+		if n := len(rest); n > 0 {
+			if n > 8 {
+				rest = append(rest[:8], fmt.Sprintf("%d more", n-8))
+			}
+			f.Detail += " Also: " + strings.Join(rest, ", ") + "."
+		}
+		out = append(out, f)
+	}
+	return
+}
+
+// moved gives an example for a function that a test uses.
+func (e *evidence) moved(test string) string {
+	for _, m := range e.moves {
+		if !strings.Contains(m.Name, ".") && rename.Uses(test, m.Name) {
+			return answer(m) + "."
+		}
+	}
+	return ""
+}
+
+// change describes the pull request to the effects package, with the tests to
+// run on each side: the original ones, and the ones it brings.
+func (e *evidence) change() (*effects.Change, map[string][2][]byte, error) {
+	tree := func(sha string) (*effects.Tree, error) {
+		list, err := e.Repo.Git("ls-tree", "-r", "-z", "--name-only", sha)
+		if err != nil {
+			return nil, err
+		}
+		return &effects.Tree{Files: strings.Split(strings.TrimSuffix(list, "\x00"), "\x00"), Read: func(p string) string {
+			b, _ := e.Repo.Show(sha, p)
+			return string(b)
+		}}, nil
+	}
+	c := &effects.Change{Renamed: map[string]string{}}
+	var err error
+	if c.Old, err = tree(e.Base); err != nil {
+		return nil, nil, err
+	}
+	if c.New, err = tree(e.Head); err != nil {
+		return nil, nil, err
+	}
+	var r runs
+	over := e.originals(&r) // the original tests, able to find the new code
+	c.Moved = r.moved
+	back, home := []rename.Rename{}, map[string]string{}
+	for _, x := range r.renamed {
+		c.Renamed[x.Old] = x.New
+		back = append(back, rename.Rename{Old: x.New, New: x.Old})
+	}
+	for o, n := range r.moved {
+		home[n] = o
+	}
+	was := map[string]bool{}
+	for _, f := range c.Old.Files {
+		was[f] = true
+	}
+	for _, f := range e.files {
+		if home[f] != "" {
+			f = home[f]
+		}
+		if was[f] && (effects.Code(f) || strings.HasSuffix(f, ".json") && !pinned.MatchString(f)) && !testFile.MatchString(f) {
+			c.Changed = append(c.Changed, f)
+		}
+	}
+	// Both sides get both sets of tests. Path to the text on the old side and on the new; nil removes it.
+	tests := map[string][2][]byte{}
+	for p, b := range over {
+		old, _ := e.Repo.Show(e.Base, p)
+		tests[p] = [2][]byte{old, b}
+	}
+	for _, f := range e.files {
+		b, ok := e.Repo.Show(e.Head, f)
+		if !ok || !effects.Test(f) {
+			continue
+		}
+		p := f
+		if was[f] {
+			p = effects.Beside(strings.TrimSuffix(f, effects.Suffix(f)), f, "seaworthy-new")
+		}
+		tests[p] = [2][]byte{[]byte(rename.Carry(p, string(b), back, home)), b}
+	}
+	return c, tests, nil
+}
+
+// compare runs the tests with every function in reach being watched: twice on
+// the old code, to learn what varies on its own, and once on the new.
+func (e *evidence) compare(c *effects.Change, files [][2]string, tests map[string][2][]byte) (before, after *effects.Record, moves []effects.Move, err error) {
+	cmd := ""
+	if e.Policy.Results != nil {
+		cmd = e.Policy.Results.Run
+	} else if len(e.Policy.Verify) > 0 {
+		cmd = strings.Join(e.Policy.Verify, "; ")
+	}
+	if cmd == "" {
+		return nil, nil, nil, fmt.Errorf("no test command is known; set verify in seaworthy.json")
+	}
+	type side struct {
+		wt        gitx.Repo
+		rec, sha  string
+		tree      *effects.Tree
+		n         int
+		from      []string
+		firstTest string
+	}
+	var newFrom []string
+	for _, f := range c.Changed {
+		if n := c.Moved[f]; n != "" {
+			f = n
+		}
+		newFrom = append(newFrom, f)
+	}
+	sides := [2]*side{{sha: e.Base, tree: c.Old, n: 0, from: c.Changed}, {sha: e.Head, tree: c.New, n: 1, from: newFrom}}
+	for _, s := range sides {
+		wt, done, err := e.Repo.Worktree(s.sha)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		defer done()
+		s.wt = wt
+		if s.rec, err = os.MkdirTemp(filepath.Dir(e.Repo.Dir), "watch-"); err != nil {
+			return nil, nil, nil, err
+		}
+		defer os.RemoveAll(s.rec)
+		if err := effects.Recorder(s.rec, wt.Dir); err != nil {
+			return nil, nil, nil, err
+		}
+		over := map[string][]byte{}
+		near, far := s.tree.Tests(s.from)
+		for _, f := range far { // they cannot notice this change, and would only take time
+			over[f] = nil
+		}
+		for p, b := range tests {
+			over[p] = b[s.n]
+		}
+		for _, f := range files {
+			b, _ := e.Repo.Show(s.sha, f[s.n])
+			over[f[s.n]] = []byte(effects.Watch(string(b), f[s.n], s.rec))
+		}
+		for _, f := range near {
+			if b, set := over[f]; (!set || b != nil) && (s.firstTest == "" || f < s.firstTest) {
+				s.firstTest = f
+			}
+		}
+		for p := range tests {
+			if effects.Test(p) && over[p] != nil && s.firstTest == "" {
+				s.firstTest = p
+			}
+		}
+		if err := write(wt.Dir, over); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	if sides[0].firstTest == "" && sides[1].firstTest == "" {
+		return nil, nil, nil, fmt.Errorf("no test reaches the code it edits or anything that uses it")
+	}
+	prepared := map[*side]bool{}
+	run := func(s *side) (*effects.Record, error) {
+		if !prepared[s] {
+			prepared[s] = true
+			if err := Prepare(s.wt.Dir, e.Modules, e.Policy); err != nil {
+				return nil, err
+			}
+		}
+		res, err := gitx.Run(s.wt.Dir, e.limit(), []string{"CI=true"}, "sh", "-c", cmd)
+		if err != nil {
+			return nil, err
+		}
+		if res.TimedOut {
+			return nil, fmt.Errorf("the tests did not finish within %s while being watched", e.limit())
+		}
+		r, err := effects.Read(s.rec)
+		if err == nil && len(r.Loaded) == 0 {
+			err = fmt.Errorf("nothing could be watched while the tests ran (they ended with code %d: %s)", res.Code, tail(res.Err))
+		}
+		return r, err
+	}
+	if before, err = run(sides[0]); err != nil {
+		return nil, nil, nil, fmt.Errorf("on the old code: %w", err)
+	}
+	first := sides[0].firstTest
+	if first == "" {
+		first = sides[1].firstTest
+	}
+	name := effects.Beside(path.Join(path.Dir(first), "seaworthy"), first, "again")
+	runner := ""
+	if strings.Contains(cmd, "vitest") {
+		runner = "vitest"
+	}
+	a, b := c.Replay(before, path.Dir(name), runner)
+	if a != "" {
+		if err := write(sides[0].wt.Dir, map[string][]byte{name: []byte(a)}); err != nil {
+			return nil, nil, nil, err
+		}
+		if err := write(sides[1].wt.Dir, map[string][]byte{name: []byte(b)}); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	again, err := run(sides[0])
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("on the old code: %w", err)
+	}
+	if after, err = run(sides[1]); err != nil {
+		return nil, nil, nil, err
+	}
+	// The extra questions were only asked from the second run on. They go to
+	// code that works things out from its arguments, so once is enough.
+	for k, calls := range again.Calls {
+		for g, s := range calls {
+			if before.Calls[k] == nil {
+				before.Calls[k] = map[string]*effects.Seen{}
+			}
+			if before.Calls[k][g] == nil && a != "" && c.Old.Calculates(strings.SplitN(k, "\x00", 2)[0]) {
+				before.Calls[k][g] = s
+			}
+		}
+	}
+	return before, after, c.Compare(before, again, after), nil
+}
+
+// Effects runs this one check on its own, for looking back over past changes.
+// Nothing has judged the change safe to run first, so it is for code that is
+// already trusted.
+func Effects(c Context) (model.Check, error) {
+	files, err := c.Repo.Changed(c.Base, c.Head)
+	if err != nil {
+		return model.Check{}, err
+	}
+	r := sideEffects(&evidence{Context: c, files: files})
+	r.Name, r.Mode = "effects", "warn"
+	for i := range r.Findings {
+		r.Findings[i].Check = r.Name
+	}
+	c.Policy.Waive(r.Findings, c.Now)
+	r.Decide()
+	return r, nil
+}

@@ -112,6 +112,13 @@ func checksMD(o *strings.Builder, pr *model.PR) {
 		fmt.Fprintf(o, "| %s | %s | %s |\n", icon[g.Status], ask(g.Name), md(g.Summary))
 	}
 	o.WriteString("\n")
+	if g := pr.Check("effects"); g != nil && len(g.Blind) > 0 {
+		fmt.Fprintf(o, "<details><summary>Not followed (%d)</summary>\n\n", len(g.Blind))
+		for _, b := range g.Blind {
+			fmt.Fprintf(o, "- %s\n", md(b))
+		}
+		o.WriteString("\n</details>\n\n")
+	}
 	if g := pr.Check("tickets"); g != nil && len(g.Claims)+len(g.Kept) > 0 {
 		o.WriteString("### What the ticket asked for\n\n")
 		for _, c := range g.Claims {

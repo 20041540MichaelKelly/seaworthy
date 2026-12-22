@@ -57,6 +57,9 @@ type Check struct {
 	// Security only.
 	Cures []string `json:"cures,omitempty"` // serious known problems this change gets rid of
 
+	// Effects only: what could not be followed.
+	Blind []string `json:"blind,omitempty"`
+
 	// Tickets only.
 	Claims []Claim `json:"claims,omitempty"` // what the ticket asked for, and whether it is shown
 	Kept   []Claim `json:"kept,omitempty"`   // promises already on the base branch
@@ -67,6 +70,7 @@ type Check struct {
 var Questions = []struct{ Name, Ask string }{
 	{"security", "Is what it brings in safe?"},
 	{"tests", "Do its tests prove it works?"},
+	{"effects", "What else did it change?"},
 	{"tickets", "Does it do what was asked, and keep what was promised?"},
 	{"screens", "Does it work for someone using it?"},
 	{"cluster", "Will the cluster run it?"},

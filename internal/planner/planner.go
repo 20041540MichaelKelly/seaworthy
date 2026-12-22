@@ -543,3 +543,8 @@ func (s *Session) prove(plan *model.Plan, nodes []Node, pick []string, free func
 		plan.Tree = t
 	}
 }
+
+// Context is a change between any two commits, judged by the base branch's policy.
+func (s *Session) Context(base, head string) checks.Context {
+	return checks.Context{Repo: s.Repo, Base: base, Head: head, Policy: s.Policy, Now: s.Now, Modules: s.modules, Known: s.Known, Shared: &s.shared}
+}

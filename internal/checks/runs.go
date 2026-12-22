@@ -231,8 +231,11 @@ func Prepare(dir, modules string, p *policy.Policy) error {
 		return func(f string) ([]byte, bool) { b, err := os.ReadFile(filepath.Join(root, f)); return b, err == nil }
 	}
 	there := filepath.Join(dir, "node_modules")
-	if st, err := os.Lstat(there); err == nil && st.Mode()&os.ModeSymlink != 0 {
-		os.Remove(there) // borrowed for the merge before this one
+	for _, d := range packageDirs(dir) { // borrowed for the merge before this one
+		n := filepath.Join(d, "node_modules")
+		if _, err := os.Stat(filepath.Join(n, borrowed)); err == nil {
+			os.RemoveAll(n)
+		}
 	}
 	same := modules != ""
 	for _, f := range []string{"package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock"} {
@@ -255,7 +258,7 @@ func install(dir, modules, there string, same bool, p *policy.Policy, at func(st
 			// Prepare steps such as prisma generate write into node_modules, so the borrowed copy must not be shared.
 			return borrowCopy(modules, there, p)
 		}
-		return os.Symlink(modules, there)
+		return borrow(filepath.Dir(modules), dir)
 	}
 	if !p.Auto {
 		return nil
@@ -269,6 +272,92 @@ func install(dir, modules, there string, same bool, p *policy.Policy, at func(st
 		err = fmt.Errorf("its packages could not be installed: `%s` ended with code %d: %s", cmd, res.Code, tail(res.Err))
 	}
 	return err
+}
+
+const borrowed = ".seaworthy-borrowed"
+
+// packageDirs lists the folders of a checkout that hold a package.json.
+func packageDirs(root string) (out []string) {
+	filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() && (d.Name() == "node_modules" || d.Name() == ".git") {
+			return filepath.SkipDir
+		}
+		if d.Name() == "package.json" {
+			out = append(out, filepath.Dir(p))
+		}
+		return nil
+	})
+	return
+}
+
+// borrow makes the packages installed in one checkout usable from another.
+// Each is linked on its own, because a repository's own packages are links in
+// there too. Those have to lead to this checkout's copy: linking the whole
+// folder would test a pull request against the shared code it was meant to change.
+func borrow(from, to string) error {
+	for _, d := range packageDirs(to) {
+		rel, err := filepath.Rel(to, d)
+		if err != nil {
+			return err
+		}
+		src := filepath.Join(from, rel, "node_modules")
+		if st, err := os.Stat(src); err != nil || !st.IsDir() {
+			continue
+		}
+		dst := filepath.Join(d, "node_modules")
+		if _, err := os.Lstat(dst); err == nil {
+			continue // it brought its own
+		}
+		if err := linkEach(from, src, dst); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dst, borrowed), nil, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func linkEach(root, src, dst string) error {
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return err
+	}
+	es, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	for _, e := range es {
+		s, d := filepath.Join(src, e.Name()), filepath.Join(dst, e.Name())
+		if strings.HasPrefix(e.Name(), "@") && e.IsDir() {
+			if err := linkEach(root, s, d); err != nil {
+				return err
+			}
+			continue
+		}
+		to := s
+		if e.Type()&os.ModeSymlink != 0 {
+			real, err := filepath.EvalSymlinks(s)
+			if err != nil {
+				continue // a link to nothing is no use here either
+			}
+			top, err := filepath.EvalSymlinks(root)
+			if err != nil {
+				return err
+			}
+			if in, err := filepath.Rel(top, real); err == nil && !strings.HasPrefix(in, "..") && !strings.Contains("/"+filepath.ToSlash(in)+"/", "/node_modules/") {
+				if t, err := os.Readlink(s); err == nil && !filepath.IsAbs(t) {
+					to = t // one of the repository's own packages: the same link, from here
+				}
+			}
+		}
+		if err := os.Symlink(to, d); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func borrowCopy(modules, there string, p *policy.Policy) error {

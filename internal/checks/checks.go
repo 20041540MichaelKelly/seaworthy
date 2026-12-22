@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/20041540MichaelKelly/seaworthy/internal/criteria"
+	"github.com/20041540MichaelKelly/seaworthy/internal/effects"
 	"github.com/20041540MichaelKelly/seaworthy/internal/gitx"
 	"github.com/20041540MichaelKelly/seaworthy/internal/model"
 	"github.com/20041540MichaelKelly/seaworthy/internal/policy"
@@ -80,7 +81,8 @@ type evidence struct {
 	runs   runs
 	runErr error
 
-	proof *proof // Watertight's report
+	proof *proof         // Watertight's report
+	moves []effects.Move // functions that answer differently now
 }
 
 var own = regexp.MustCompile(`^(seaworthy\.json|\.customs\.yml|\.github/workflows/seaworthy[^/]*)$`)
@@ -97,7 +99,7 @@ func Judge(c Context) []model.Check {
 	for _, x := range []struct {
 		name string
 		do   func(*evidence) model.Check
-	}{{"security", security}, {"tests", tests}, {"tickets", tickets}, {"screens", screens}, {"cluster", cluster}} {
+	}{{"security", security}, {"tests", tests}, {"effects", sideEffects}, {"tickets", tickets}, {"screens", screens}, {"cluster", cluster}} {
 		mode := c.Policy.Mode(x.name)
 		if mode == "off" {
 			continue
@@ -127,6 +129,7 @@ func Judge(c Context) []model.Check {
 // settleOnce removes a general complaint when another check already explains
 // it: "npm test fails" says nothing once a broken promise has been named.
 func settleOnce(e *evidence, cs []model.Check) []model.Check {
+	explained(cs)
 	var t, k *model.Check
 	for i := range cs {
 		switch cs[i].Name {
@@ -180,6 +183,37 @@ func settleOnce(e *evidence, cs []model.Check) []model.Check {
 		}
 	}
 	return cs
+}
+
+// explained drops a side effect that a broken promise already describes.
+func explained(cs []model.Check) {
+	said := ""
+	var x *model.Check
+	for i := range cs {
+		if cs[i].Name == "effects" {
+			x = &cs[i]
+		}
+		if cs[i].Name == "tickets" {
+			for _, f := range cs[i].Findings {
+				if f.Rule == "promise-broken" && f.Waived == "" {
+					said += f.Detail
+				}
+			}
+		}
+	}
+	if x == nil || said == "" {
+		return
+	}
+	var left []model.Finding
+	for _, f := range x.Findings {
+		if f.Rule != "side-effect" || !strings.Contains(said, strings.TrimSuffix(f.Detail, ".")) {
+			left = append(left, f)
+		}
+	}
+	if n := len(x.Findings) - len(left); n > 0 {
+		x.Findings = left
+		x.Summary += fmt.Sprintf(" (%d under tickets)", n) // and it keeps the status that gave it
+	}
 }
 
 func waived(fs []model.Finding) (n int) {
