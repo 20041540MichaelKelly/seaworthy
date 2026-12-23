@@ -10,7 +10,8 @@ import (
 var vitest = regexp.MustCompile(`\bvitest\b`)
 var nodeTest = regexp.MustCompile(`\bnode\b.*--test\b`)
 
-const pytestFile = ".seaworthy-tests.xml"
+// Report is where a runner is told to write its results, when it will not reliably print them.
+const Report = ".seaworthy-tests.xml"
 
 // Install is the command that fetches a Node project's packages, or nothing if
 // it needs none.
@@ -47,7 +48,7 @@ func (p *Policy) Detect(show func(string) ([]byte, bool)) {
 			verify = append(verify, run+" test")
 			switch {
 			case vitest.MatchString(test):
-				res = &Results{Run: "npx --no-install vitest run --reporter=junit"}
+				res = &Results{Run: "npx --no-install vitest run --reporter=junit --outputFile=" + Report, File: Report} // Vitest 5 stopped printing it
 			case nodeTest.MatchString(test):
 				res = &Results{Run: "NODE_OPTIONS=--test-reporter=junit " + run + " test"}
 			}
@@ -62,7 +63,7 @@ func (p *Policy) Detect(show func(string) ([]byte, bool)) {
 	if has("pytest.ini") || has("conftest.py") || has("tests/conftest.py") || mentions(show, "pyproject.toml", "pytest") || mentions(show, "requirements.txt", "pytest") {
 		verify = append(verify, "python3 -m pytest -q")
 		if res == nil {
-			res = &Results{Run: "python3 -m pytest -q --junitxml=" + pytestFile, File: pytestFile}
+			res = &Results{Run: "python3 -m pytest -q --junitxml=" + Report, File: Report}
 		}
 	}
 	p.Auto = len(p.Verify) == 0 && p.Results == nil

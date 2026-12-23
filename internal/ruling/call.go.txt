@@ -1,0 +1,51 @@
+// Call runs fn with arguments written as JSON and says what it did. An error
+// that is not nil, or a panic, is a refusal.
+func CALL(fn any, args string) (gives string, refuses string, err error) {
+	var raw []json.RawMessage
+	if err := json.Unmarshal([]byte(args), &raw); err != nil {
+		return "", "", err
+	}
+	f := reflect.ValueOf(fn)
+	t := f.Type()
+	if t.IsVariadic() || t.NumIn() != len(raw) {
+		return "", "", fmt.Errorf("it takes %d arguments and was given %d", t.NumIn(), len(raw))
+	}
+	in := make([]reflect.Value, len(raw))
+	for i := range raw {
+		p := reflect.New(t.In(i))
+		if err := json.Unmarshal(raw[i], p.Interface()); err != nil {
+			return "", "", fmt.Errorf("argument %d: %w", i+1, err)
+		}
+		in[i] = p.Elem()
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			gives, refuses = "", fmt.Sprintf("panic: %v", r)
+		}
+	}()
+	res := f.Call(in)
+	if n := len(res); n > 0 && t.Out(n-1) == reflect.TypeOf((*error)(nil)).Elem() {
+		if e, _ := res[n-1].Interface().(error); e != nil {
+			return "", e.Error() + " ", nil
+		}
+		res = res[:n-1]
+	}
+	vs := []any{}
+	for _, r := range res {
+		if r.Kind() == reflect.Slice && r.IsNil() {
+			r = reflect.MakeSlice(r.Type(), 0, 0)
+		}
+		vs = append(vs, r.Interface())
+	}
+	var out any = vs
+	if len(vs) == 1 {
+		out = vs[0]
+	}
+	var buf bytes.Buffer
+	e := json.NewEncoder(&buf)
+	e.SetEscapeHTML(false)
+	if err := e.Encode(out); err != nil {
+		return "", "", err
+	}
+	return strings.TrimSpace(buf.String()), "", nil
+}

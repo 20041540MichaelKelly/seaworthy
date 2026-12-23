@@ -101,7 +101,11 @@ func junit(b []byte) ([]Case, error) {
 
 // gist squeezes a failure message into one short line.
 func gist(s string) string {
-	s = strings.Join(strings.Fields(strings.TrimPrefix(strings.TrimSpace(s), "Expected values to be strictly equal:")), " ")
+	s = strings.TrimSpace(s)
+	for _, p := range []string{"Expected values to be strictly equal:", "Expected values to be strictly deep-equal:"} {
+		s = strings.TrimPrefix(s, p)
+	}
+	s = strings.Join(strings.Fields(s), " ")
 	if r := []rune(s); len(r) > 160 {
 		s = string(r[:159]) + "…"
 	}

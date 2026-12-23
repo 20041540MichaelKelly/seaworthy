@@ -14,6 +14,7 @@ import (
 	"github.com/20041540MichaelKelly/seaworthy/internal/gitx"
 	"github.com/20041540MichaelKelly/seaworthy/internal/model"
 	"github.com/20041540MichaelKelly/seaworthy/internal/rename"
+	"github.com/20041540MichaelKelly/seaworthy/internal/ruling"
 )
 
 // ---- Tickets: does it do what was asked, and keep what was promised? ----
@@ -21,7 +22,15 @@ import (
 // Mentioned finds the tickets a pull request names, in its branch, title and commits.
 func Mentioned(repo gitx.Repo, base, head, about string, projects []string) criteria.Named {
 	log, _ := repo.Git("log", "--format=%B", base+".."+head)
-	return criteria.Mentions(about+"\n"+log, projects)
+	n := criteria.Mentions(about+"\n"+log, projects)
+	there := n.Keys[:0:0]
+	for _, k := range n.Keys { // "ruling-3" in a sentence is only a ruling if there is one
+		if _, ok := repo.Show(head, ruling.Dir+"/"+k+".json"); ok || !ruling.Is(k) {
+			there = append(there, k)
+		}
+	}
+	n.Keys = there
+	return n
 }
 
 func tickets(e *evidence) model.Check {
@@ -99,6 +108,11 @@ func tickets(e *evidence) model.Check {
 				d += ": " + o.Why
 			}
 			d += "."
+			if by, how := e.ruled(id); how != "" {
+				add("ruling-broken", model.Block, file, "Breaks a ruling already made, "+id+": "+p.Text, how+" "+d,
+					"Fix the code. If it was the wrong call, "+by+" or whoever owns it now makes a new ruling that replaces it.")
+				break
+			}
 			if x := e.moved(guard[file]); x != "" {
 				d += " For example, " + x
 			} else if x := e.proof.about(guard[file]); x != "" {
@@ -114,6 +128,7 @@ func tickets(e *evidence) model.Check {
 		}
 		out.Kept = append(out.Kept, p)
 	}
+	out.Findings = append(out.Findings, e.overruled()...)
 	for _, f := range e.proof.findings("tickets") {
 		out.Findings = append(out.Findings, f)
 	}
@@ -137,7 +152,24 @@ func tickets(e *evidence) model.Check {
 			add("no-criteria", doubt, "", k+" has no acceptance criteria", "There is nothing to hold this change against.", "Add an \"Acceptance criteria\" list to the ticket.")
 		}
 	}
-	if len(asked) > 0 {
+	var written []criteria.Criterion // as opposed to ruled on, where the ruling is its own test
+	for _, a := range asked {
+		if !ruling.Is(a.ID) {
+			written = append(written, a)
+			continue
+		}
+		o, cl := after[a.ID], model.Claim{ID: a.ID, Text: a.Text, State: model.Shown}
+		switch {
+		case o.Fail > 0:
+			cl.State = model.Broken
+			add("ruling-broken", model.Block, "", "Does not do what was ruled, "+a.ID+": "+a.Text, strings.TrimSpace("Its test fails. "+o.Why), "Fix the code. If the ruling was wrong, a person makes a new one that replaces it.")
+		case !o.OK():
+			cl.State = model.Absent
+			add("ruling-untested", model.Block, "", "Nothing runs the test for "+a.ID+": "+a.Text, "The project's test command does not pick it up.", "Run `seaworthy rulings` to write it, or give the ruling's file a \"tests\" folder that is picked up.")
+		}
+		out.Claims = append(out.Claims, cl)
+	}
+	if asked = written; len(asked) > 0 {
 		over, back, home := map[string][]byte{}, []rename.Rename{}, map[string]string{}
 		for _, x := range r.renamed { // so a new name alone does not make a test look new
 			back = append(back, rename.Rename{Old: x.New, New: x.Old})

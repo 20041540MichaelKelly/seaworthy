@@ -20,6 +20,7 @@ import (
 	"github.com/20041540MichaelKelly/seaworthy/internal/memo"
 	"github.com/20041540MichaelKelly/seaworthy/internal/model"
 	"github.com/20041540MichaelKelly/seaworthy/internal/policy"
+	"github.com/20041540MichaelKelly/seaworthy/internal/ruling"
 	"github.com/20041540MichaelKelly/seaworthy/internal/vuln"
 )
 
@@ -52,6 +53,7 @@ type Session struct {
 	Notes   []string
 	modules string
 	shared  checks.Shared
+	ruled   criteria.Book // every ruling on the base branch or in a pull request
 }
 
 // Open prepares a scratch clone and reads the policy from the base branch.
@@ -133,7 +135,31 @@ func (s *Session) Describe(p *model.PR) error {
 	if p.Title == "" {
 		p.Title = p.Name
 	}
+	if book, _ := checks.Ruled(s.Repo, "", p.Head); len(book) > 0 {
+		s.Policy = s.Policy.Ruled(ruling.Project)
+		if s.ruled == nil {
+			s.ruled = criteria.Book{}
+		}
+		for k, t := range book {
+			s.ruled[k] = t
+		}
+	}
 	return s.Repo.Branch(p.Name, p.Head)
+}
+
+// asks is what a pull request says it is about, and the tickets it is held
+// to: the ones supplied, and the rulings it carries. A new ruling counts as
+// named, so nobody has to mention it.
+func (s *Session) asks(p *model.PR, base string) (string, criteria.Book) {
+	about := p.Name + "\n" + p.Title
+	book, added := checks.Ruled(s.Repo, base, p.Head)
+	if len(book) == 0 {
+		return about, s.Tickets
+	}
+	for k, t := range s.Tickets {
+		book[k] = t
+	}
+	return about + "\n" + strings.Join(added, " "), book
 }
 
 // Check judges one pull request on its own.
@@ -162,8 +188,9 @@ func (s *Session) check(p *model.PR, m *memo.Store) error {
 		return err
 	}
 	defer done()
+	about, book := s.asks(p, mb)
 	p.Checks, p.Again = checks.Again(checks.Context{Repo: repo, Base: mb, Head: p.Head, Policy: s.Policy, QA: s.QA[p.Name], Now: s.Now,
-		About: about(p), Tickets: s.Tickets, Modules: s.modules, Known: s.Known, Shared: &s.shared, Evidence: s.evidence(p.Name),
+		About: about, Tickets: book, Modules: s.modules, Known: s.Known, Shared: &s.shared, Evidence: s.evidence(p.Name),
 		Memo: m, Step: func(c string) {
 			if s.Step != nil {
 				s.Step(p.Name, c)
@@ -179,8 +206,6 @@ func (s *Session) evidence(name string) string {
 	}
 	return filepath.Join(s.Evidence, regexp.MustCompile(`[^\w.-]+`).ReplaceAllString(name, "-"))
 }
-
-func about(p *model.PR) string { return p.Name + "\n" + p.Title }
 
 func (s *Session) branches() ([]model.PR, error) {
 	out, err := gitx.Repo{Dir: s.Dir}.Git("for-each-ref", "--format=%(refname:short)", "refs/heads")
@@ -216,7 +241,11 @@ func (s *Session) earlier(p *model.PR) bool {
 	if ps := s.Policy.Projects(); len(ps) > 0 { // the ticket may have changed since
 		g := r.PR.Check("tickets")
 		mb, err := s.Repo.Git("merge-base", s.BaseSHA, p.Head)
-		if err != nil || g == nil || g.Basis != checks.Mentioned(s.Repo, mb, p.Head, about(p), ps).Basis(s.Tickets) {
+		if err != nil || g == nil {
+			return false
+		}
+		about, book := s.asks(p, mb)
+		if g.Basis != checks.Mentioned(s.Repo, mb, p.Head, about, ps).Basis(book) {
 			return false
 		}
 	}

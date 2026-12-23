@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/20041540MichaelKelly/seaworthy/internal/criteria"
 	"github.com/20041540MichaelKelly/seaworthy/internal/model"
 )
 
@@ -70,9 +71,15 @@ func (s *Session) tickets(plan *model.Plan) {
 			}
 		}
 	}
+	book := criteria.Book{}
+	for _, b := range []criteria.Book{s.ruled, s.Tickets} {
+		for k, t := range b {
+			book[k] = t
+		}
+	}
 	var order []string
 	for k := range named {
-		if s.Tickets[k] != nil {
+		if book[k] != nil {
 			order = append(order, k)
 		}
 	}
@@ -80,7 +87,7 @@ func (s *Session) tickets(plan *model.Plan) {
 		return len(order[i]) < len(order[j]) || len(order[i]) == len(order[j]) && order[i] < order[j]
 	})
 	for _, k := range order {
-		t := s.Tickets[k]
+		t := book[k]
 		out := model.Ticket{Key: k, Title: t.Title, URL: t.URL}
 		for _, c := range t.Criteria {
 			l := model.Line{ID: c.ID, Text: c.Text, PR: open[c.ID]}

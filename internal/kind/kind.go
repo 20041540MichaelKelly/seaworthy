@@ -48,7 +48,7 @@ var (
 // File places one file by its name and what is in it.
 func File(p, text string, test bool) string {
 	switch {
-	case test:
+	case test || strings.HasPrefix(p, ".precedent/"):
 		return Tests
 	case packages.MatchString(p):
 		return Packages

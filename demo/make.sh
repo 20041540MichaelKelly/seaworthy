@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Builds a small, made-up connected-TV ad server with sixteen open branches.
+# Builds a small, made-up connected-TV ad server with seventeen open branches.
 # Every branch passes its own tests. Usage: demo/make.sh [DIR]
 set -euo pipefail
 dir="${1:-/tmp/ctv-ad-server}"
@@ -123,6 +123,116 @@ import { mayRun } from './eligible.ts';
 
 test("[ADS-12.1] children's shows never carry betting ads", () => assert.equal(mayRun('betting', 'children'), false));
 test('other shows can carry anything', () => assert.equal(mayRun('betting', 'sport'), true));
+X
+cat > src/lib/household.ts <<'X'
+export interface Showing { at: string; seconds: number }
+
+const DAY = 24 * 60 * 60 * 1000;
+
+/** May this household see the ad again, or has it had its share today? */
+export function mayShow(seen: Showing[], now: string, cap: number): boolean {
+  const from = Date.parse(now) - DAY;
+  return seen.filter((s) => s.seconds >= 5 && Date.parse(s.at) > from).length < cap;
+}
+X
+t > src/lib/household.test.ts <<'X'
+import { mayShow } from './household.ts';
+
+const at = '2026-12-01T09:00:00Z', now = '2026-12-01T11:00:00Z';
+
+test('two showings leave room for one more', () => {
+  assert.equal(mayShow([{ at, seconds: 30 }, { at, seconds: 5 }], now, 3), true);
+  assert.equal(mayShow([{ at, seconds: 30 }, { at, seconds: 30 }, { at, seconds: 5 }], now, 3), false);
+});
+X
+# What Mia ruled before that was written: `seaworthy rule demo/rule/cap.json`, answered once.
+mkdir -p .precedent
+cat > .precedent/RULING-1.json <<'X'
+{
+  "key": "RULING-1",
+  "task": "Don't show a household the same ad more than 3 times a day",
+  "file": "src/lib/household.ts",
+  "function": "mayShow",
+  "signature": "mayShow(seen: { at: string; seconds: number }[], now: string, cap: number): boolean",
+  "rulings": [
+    {
+      "n": 1,
+      "question": "When does the day start again?",
+      "says": "The count covers the last 24 hours",
+      "given": "3 showings by 23:50, and a new request at 00:10",
+      "args": [
+        [
+          {
+            "at": "2026-12-01T20:15:00Z",
+            "seconds": 30
+          },
+          {
+            "at": "2026-12-01T22:40:00Z",
+            "seconds": 30
+          },
+          {
+            "at": "2026-12-01T23:50:00Z",
+            "seconds": 30
+          }
+        ],
+        "2026-12-02T00:10:00Z",
+        3
+      ],
+      "gives": false,
+      "shown": "No ad",
+      "not": "The count starts again at midnight",
+      "by": "Mia",
+      "on": "2026-12-01"
+    },
+    {
+      "n": 2,
+      "question": "Does a showing that was cut short count?",
+      "says": "Under 5 seconds does not count",
+      "given": "2 watched to the end and 1 left after 2 seconds, and a new request",
+      "args": [
+        [
+          {
+            "at": "2026-12-01T09:00:00Z",
+            "seconds": 30
+          },
+          {
+            "at": "2026-12-01T10:00:00Z",
+            "seconds": 30
+          },
+          {
+            "at": "2026-12-01T10:30:00Z",
+            "seconds": 2
+          }
+        ],
+        "2026-12-01T11:00:00Z",
+        3
+      ],
+      "gives": true,
+      "shown": "Show the ad",
+      "not": "Every showing counts, however short",
+      "by": "Mia",
+      "on": "2026-12-01"
+    }
+  ]
+}
+X
+cat > src/lib/household.ruling-1.test.ts <<'X'
+// @ts-nocheck
+// Written by `seaworthy rule` from .precedent/RULING-1.json. Edits here are put back:
+// if the ruling is wrong, a person has to make a new one that replaces it.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mayShow } from './household.ts';
+
+test('[RULING-1.1] The count covers the last 24 hours', async () => {
+  // 3 showings by 23:50, and a new request at 00:10: No ad
+  assert.deepEqual(await mayShow([{ at: '2026-12-01T20:15:00Z', seconds: 30 }, { at: '2026-12-01T22:40:00Z', seconds: 30 }, { at: '2026-12-01T23:50:00Z', seconds: 30 }], '2026-12-02T00:10:00Z', 3), false);
+});
+
+test('[RULING-1.2] Under 5 seconds does not count', async () => {
+  // 2 watched to the end and 1 left after 2 seconds, and a new request: Show the ad
+  assert.deepEqual(await mayShow([{ at: '2026-12-01T09:00:00Z', seconds: 30 }, { at: '2026-12-01T10:00:00Z', seconds: 30 }, { at: '2026-12-01T10:30:00Z', seconds: 2 }], '2026-12-01T11:00:00Z', 3), true);
+});
 X
 cat > k8s/ad-server.yaml <<'X'
 apiVersion: apps/v1
@@ -389,5 +499,14 @@ test('reads a price and a flag', () => assert.deepEqual(readCampaign(['--cpm', '
 test('nothing said, nothing booked', () => assert.deepEqual(readCampaign([]), { cpm: 0, live: false }));
 X
 commit "Quinn" "Set up a campaign from the command line"
+open rosa/simpler-day
+python3 - <<'X'
+p = 'src/lib/household.ts'; s = open(p).read()
+s = s.replace("const DAY = 24 * 60 * 60 * 1000;\n\n", "").replace("  const from = Date.parse(now) - DAY;\n", "  const today = now.split('T')[0];\n")
+open(p, 'w').write(s.replace("Date.parse(s.at) > from", "s.at.split('T')[0] === today"))
+p = 'src/lib/household.ruling-1.test.ts'; s = open(p).read()
+open(p, 'w').write(s.replace(", 3), false)", ", 3), true)", 1))
+X
+commit "Rosa" "Simplify how a day is counted"
 git checkout -q main
-echo "$dir: sixteen open branches"
+echo "$dir: seventeen open branches"

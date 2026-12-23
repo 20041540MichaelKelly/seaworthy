@@ -4,11 +4,13 @@
 
 **Which open pull requests can merge right now, in what order, and what is stopping the rest?**
 
-Every pull request can be green and `main` can still break: a test that checks nothing, a package with a known hole, a manifest the next Kubernetes release refuses to run, two people fixing the same ticket in two places. Seaworthy asks seven questions of each change, tries the merges for real, and gives one answer for the whole repository.
+**And before that: does everyone agree on what the task means?**
 
-[![Moments from the demo: a booking page that says Booked and saves nothing, sixteen pull requests judged by one command, the five that can merge, and the sixth after a fix](docs/demo-preview.gif)](docs/demo.mp4)
+Every pull request can be green and `main` can still break: a test that checks nothing, a package with a known hole, a manifest the next Kubernetes release refuses to run, two people fixing the same ticket in two places. Seaworthy asks seven questions of each change, tries the merges for real, and gives one answer for the whole repository. Before the code is written, it shows you [what the task left unsaid](#precedent-decide-it-before-it-is-written), and holds the code to your answer from then on.
 
-[Watch the demo](docs/demo.mp4), 3 min 46 s, narrated and captioned. Every result in it came from a real run of this version, on two made-up apps. One result, the shop button a TV remote cannot press, came from a browser test that was written up by hand.
+[![Moments from the demo: a task that can be read two ways, the page that asks which was meant, seventeen pull requests judged by one command, and the one stopped for breaking that answer](docs/demo-preview.gif)](docs/demo.mp4)
+
+[Watch the demo](docs/demo.mp4), 3 min 12 s, narrated and captioned. Every result in it came from a real run of this version, on two made-up apps. One result, the shop button a TV remote cannot press, came from a browser test that was written up by hand.
 
 ```
                           security   tests      effects    trial      tickets    cluster    together
@@ -16,9 +18,10 @@ Every pull request can be green and `main` can still break: a test that checks n
   eve/make-goods          pass       STOP       -          -          pass       -          -
   noel/fill-kids-slots    pass       pass       look       -          STOP       -          -
   quinn/campaign-tool     STOP       pass       -          -          pass       -          -
+  rosa/simpler-day        pass       pass       pass       -          STOP       -          -
   ...
 
-5 of 16 pull requests can merge now, in this order.
+5 of 17 pull requests can merge now, in this order.
    1 ana/live-sport-price    Live sport costs 25% more (ADS-41.1)
    2 cara/lower-cap          Show an ad to a household 3 times a day, not 4
    3 ivan/sponsor-bumper     Open the break with a 10-second sponsor bumper
@@ -39,9 +42,50 @@ Needs a fix
   noel/fill-kids-slots    Breaks a promise already made, ADS-12.1: Children's shows never carry betting ads
   olga/pause-ads          Nothing shows ADS-63.3: Captions stay on screen the whole time
   quinn/campaign-tool     minimist 1.2.5 has a known vulnerability, rated critical
+  rosa/simpler-day        Breaks a ruling already made, RULING-1.1: The count covers the last 24 hours
 ```
 
-That is the demo in [`demo/make.sh`](demo/make.sh), a made-up connected-TV ad server. All sixteen branches pass their own tests.
+That is the demo in [`demo/make.sh`](demo/make.sh), a made-up connected-TV ad server. All seventeen branches pass their own tests.
+
+## Precedent: decide it before it is written
+
+"Don't show a household the same ad more than 3 times a day." It has had three by 23:50, and there is a new request at 00:10. Is that a new day? The task does not say, so whoever writes the code guesses, and the tests agree with the guess.
+
+A coding agent lists what the task leaves open and writes two tiny versions of each. Seaworthy runs both on the same input:
+
+```
+dropped  Is the third showing allowed?
+         both versions give the same answer: Show the ad
+splits   When does the day start again?
+         3 showings by 23:50, and a new request at 00:10
+           The count starts again at midnight: Show the ad
+           The count covers the last 24 hours: No ad
+```
+
+Where they agree there is nothing to ask. Where they do not, a page shows you the two results and you pick one, say you don't mind, or say neither is right. You are asked three things at most.
+
+- **Your answer is a ruling.** It is kept in `.precedent/`, with your name and the date, and becomes a test. The code is not done until it passes.
+- **It outlives the task.** Every later pull request is run against the ruling itself, not the test file, so editing the test does not help. In the demo, Rosa simplifies how a day is counted and updates the test to match. All her tests pass, and she is stopped.
+- **Only a person can end one.** A new ruling can say it replaces an old one. Both stay on record, and the pull request says whose decision is being overturned. Rewriting or deleting a ruling is blocked.
+- **It needs no Jira.** Rulings are acceptance criteria that the engineer sets. They are listed with the tickets and held to in the same way, with nothing to turn on.
+
+In Claude Code:
+
+```
+/plugin install seaworthy --marketplace 20041540MichaelKelly/seaworthy
+/seaworthy:precedent don't show a household the same ad more than 3 times a day
+```
+
+The plugin needs `seaworthy` on your path. It also stops Claude finishing, once, while a ruling is broken. Without Claude Code, write [a draft](demo/rule/cap.json) by hand or with any other agent:
+
+```bash
+seaworthy rule draft.json     # run both versions, ask you, write the tests (--terminal asks there instead)
+seaworthy rulings             # every ruling here, and whether the code keeps it
+```
+
+It works for functions that take and return plain data, in JavaScript, TypeScript and Go, with Node's own test runner, Vitest, Jest and `go test`. Holding pull requests to rulings in a Jest project also needs `results` set, as tickets do. The page is served on your own machine only. Seaworthy itself uses no AI: it runs what it is given.
+
+**Is it worth the interruption?** Tried on [ten past tasks from Clash](docs/precedent-on-clash.md), it asked something that mattered in three. That is a promising sign, not proof, and that page says why.
 
 ## Seven questions, one case
 
@@ -51,7 +95,7 @@ That is the demo in [`demo/make.sh`](demo/make.sh), a made-up connected-TV ad se
 | tests | Do its tests prove it works? |
 | effects | What else did it change? |
 | trial | Does it work when it is really run? |
-| tickets | Does it do what was asked, and keep what was promised? |
+| tickets | Does it do what was asked, and keep what was promised and ruled? |
 | cluster | Will the cluster run it? |
 | together | Does it fit with the rest? |
 
@@ -61,7 +105,7 @@ The checks work on one shared case, in this order, and each uses what the ones b
 - **A broken promise comes with its cause.** The tickets check runs the original test, follows any rename, and quotes what the test said. Where the old and new code were compared, it adds an example.
 - **Each problem is said once.** If `npm test` fails because a promise broke, you are told about the promise, not about both. If a test only uses an old name, you are told which name.
 - **A changed answer is shown next to what was asked for.** "`clearingPrice(41.1, true)` gave 41 and now gives 51" is listed with the ticket line that should explain it.
-- **Only sound changes are compared with each other.** Sixteen pull requests make 120 pairs. Eight were sound alone, so 28 were compared.
+- **Only sound changes are compared with each other.** Seventeen pull requests make 136 pairs. Eight were sound alone, so 28 were compared.
 - **The merge order catches what pairs cannot.** The bumper, the promo and the end card fit a two-minute break in any pair and overrun it together. Only merging them in turn shows that.
 - **A security fix goes first.** When two changes cannot both go in, the one that gets rid of a serious vulnerability wins.
 
@@ -193,7 +237,7 @@ go build -o seaworthy ./cmd/seaworthy
 demo/run.sh
 ```
 
-It took under two minutes on two cores. The parts it is built from are fetched the first time they are needed. Three of them, Watertight, Exhibit and Shipshape, are in private repositories for now, so this needs git access to them. Package data in the demo is a saved copy, so the result is the same every time.
+It took about two and a half minutes on two cores. The parts it is built from are fetched the first time they are needed. Three of them, Watertight, Exhibit and Shipshape, are in private repositories for now, so this needs git access to them. Package data in the demo is a saved copy, so the result is the same every time.
 
 On your own repository, run `seaworthy plan` from the checkout. It judges every local branch, works in a scratch clone and leaves yours alone.
 
@@ -203,9 +247,10 @@ On your own repository, run `seaworthy plan` from the checkout. It judges every 
 seaworthy plan              # every branch: what can merge, and what to do next
 seaworthy brief BRANCH      # the task for one that cannot, for you or a coding agent
 seaworthy check             # the branch you are on, once it is fixed
+seaworthy rulings           # what has been ruled here, and whether your code keeps it
 ```
 
-**Only what moved is run again.** On a two-core machine, the demo's sixteen branches take 1 min 41 s the first time, 29 s when one of them has changed and 13 s when none has. The answer is the same each time.
+**Only what moved is run again.** On a two-core machine, the demo's seventeen branches took 2 min 29 s the first time and 43 s when one of them had changed. The answer is the same each time.
 
 - An old answer is used only if everything behind it is the same: both commits, the policy, the ticket, the installed packages, the tools and the day. `--fresh` runs everything.
 - **Security is asked again every time.** A vulnerability can be published while your code stands still.
@@ -228,7 +273,7 @@ At a company, copy this repository into your organisation and pass `--from YOUR-
 
 For one page across many repositories, collect their `plan.json` files and run `seaworthy board */plan.json`.
 
-> **Status:** the workflows are new and have not yet run on a live pull request, the Jira reader and the OSV lookup have been tested against stand-in servers, not the real ones, and `seaworthy init` has not been tried since it was simplified. Try them on one quiet repository first, without requiring the status.
+> **Status:** the workflows are new and have not yet run on a live pull request, the Jira reader and the OSV lookup have been tested against stand-in servers, not the real ones, `seaworthy init` has not been tried since it was simplified, and the Claude Code plugin has been checked but not yet used in a live session. Try them on one quiet repository first, without requiring the status.
 
 ## Policy
 
@@ -257,6 +302,8 @@ Everything has a default, so an empty file, or none, is already strict. Say only
 - A pass means the evidence held, not that no bug exists.
 - A check that cannot finish is "not proven", never a pass.
 - The order was tested as a sequence. If you merge in another order, plan again.
+- A ruling covers the one input it was made on. It shows which reading you meant, not that every case is right.
+- Seaworthy cannot tell whether an agent asked the right questions, or answered the page itself. The skill tells it not to, and the ruling carries your git name either way, so read `.precedent/` in review.
 - Cases are run on each pull request alone. They are not run again on the merged order.
 - Exploratory testing needs Claude Code and a person, so Seaworthy reads the findings rather than starting a run. If something on screen changed and nobody opened it, the report says so.
 - A function moved to another file, rather than renamed, usually comes out as "cannot tell". Re-export it from the old place for that one pull request.
@@ -274,7 +321,7 @@ Everything has a default, so an empty file, or none, is already strict. Say only
 | [Clash](https://github.com/20041540MichaelKelly/Clash) | together: what each pair does to the other | MIT |
 | [ctx-holder](https://github.com/20041540MichaelKelly/ctx-holder) | the code to read in a brief | MIT |
 
-Each is pinned by commit in [`tools.lock.json`](internal/tools/tools.lock.json) and runs as a separate program. Tickets, promises, renames, vulnerabilities, the merge order and its proof are Seaworthy's own.
+Each is pinned by commit in [`tools.lock.json`](internal/tools/tools.lock.json) and runs as a separate program. Precedent, tickets, promises, renames, vulnerabilities, the merge order and its proof are Seaworthy's own.
 
 ## Licence
 

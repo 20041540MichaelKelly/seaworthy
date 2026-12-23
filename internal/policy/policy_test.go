@@ -117,8 +117,8 @@ func TestDetect(t *testing.T) {
 		results string
 	}{
 		"node":    {map[string]string{"package.json": `{"scripts":{"test":"node --test"}}`}, []string{"npm test"}, "NODE_OPTIONS=--test-reporter=junit npm test"},
-		"vitest":  {map[string]string{"package.json": `{"scripts":{"test":"vitest run"},"devDependencies":{"vitest":"3"}}`, "package-lock.json": "{}"}, []string{"npm test"}, "npx --no-install vitest run --reporter=junit"},
-		"pnpm":    {map[string]string{"package.json": `{"scripts":{"test":"vitest run"},"devDependencies":{"vitest":"3"}}`, "pnpm-lock.yaml": ""}, []string{"pnpm test"}, "npx --no-install vitest run --reporter=junit"},
+		"vitest":  {map[string]string{"package.json": `{"scripts":{"test":"vitest run"},"devDependencies":{"vitest":"3"}}`, "package-lock.json": "{}"}, []string{"npm test"}, "npx --no-install vitest run --reporter=junit --outputFile=.seaworthy-tests.xml"},
+		"pnpm":    {map[string]string{"package.json": `{"scripts":{"test":"vitest run"},"devDependencies":{"vitest":"3"}}`, "pnpm-lock.yaml": ""}, []string{"pnpm test"}, "npx --no-install vitest run --reporter=junit --outputFile=.seaworthy-tests.xml"},
 		"go":      {map[string]string{"go.mod": "module x"}, []string{"go test ./..."}, "go test -json ./..."},
 		"python":  {map[string]string{"pyproject.toml": "[tool.pytest.ini_options]"}, []string{"python3 -m pytest -q"}, "python3 -m pytest -q --junitxml=.seaworthy-tests.xml"},
 		"nothing": {nil, nil, ""},

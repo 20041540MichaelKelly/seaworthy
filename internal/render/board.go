@@ -74,9 +74,7 @@ func Board(w io.Writer, plans []*model.Plan) error {
 		total, now = total+len(p.PRs), now+len(b.Columns)
 		bs = append(bs, b)
 	}
-	uri := func(b []byte) template.CSS {
-		return template.CSS("url(data:font/woff2;base64," + base64.StdEncoding.EncodeToString(b) + ")")
-	}
+	f4, f7 := Fonts()
 	t, err := template.New("board").Funcs(template.FuncMap{
 		"cell":  Cell,
 		"title": func(s string) string { return strings.ToUpper(s[:1]) + s[1:] },
@@ -101,5 +99,13 @@ func Board(w io.Writer, plans []*model.Plan) error {
 	if err != nil {
 		return err
 	}
-	return t.Execute(w, map[string]any{"Plans": bs, "Total": total, "Now": now, "F4": uri(font400), "F7": uri(font700)})
+	return t.Execute(w, map[string]any{"Plans": bs, "Total": total, "Now": now, "F4": template.CSS(f4), "F7": template.CSS(f7)})
+}
+
+// Fonts is the board's typeface, regular and bold, for use in a style sheet.
+func Fonts() (regular, bold string) {
+	uri := func(b []byte) string {
+		return "url(data:font/woff2;base64," + base64.StdEncoding.EncodeToString(b) + ")"
+	}
+	return uri(font400), uri(font700)
 }
