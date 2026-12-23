@@ -6,9 +6,9 @@
 
 Every pull request can be green and `main` can still break: a test that checks nothing, a package with a known hole, a manifest the next Kubernetes release refuses to run, two people fixing the same ticket in two places. Seaworthy asks seven questions of each change, tries the merges for real, and gives one answer for the whole repository.
 
-[![Seven moments from the demo: a betting ad in a children's show, sixteen pull requests that all pass their tests, and the five that can merge](docs/demo-preview.gif)](docs/demo.mp4)
+[![Moments from the demo: a booking page that says Booked and saves nothing, sixteen pull requests judged by one command, the five that can merge, and the sixth after a fix](docs/demo-preview.gif)](docs/demo.mp4)
 
-[Watch the demo](docs/demo.mp4), 3 min 37 s, narrated and captioned. It was recorded before the effects check was added and when trial was still called screens.
+[Watch the demo](docs/demo.mp4), 3 min 46 s, narrated and captioned. Every result in it came from a real run of this version, on two made-up apps. One of them, the shop button a TV remote cannot press, is a browser test that was written up by hand.
 
 ```
                           security   tests      effects    trial      tickets    cluster    together
