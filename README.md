@@ -8,7 +8,7 @@ Every pull request can be green and `main` can still break: a test that checks n
 
 [![Moments from the demo: a booking page that says Booked and saves nothing, sixteen pull requests judged by one command, the five that can merge, and the sixth after a fix](docs/demo-preview.gif)](docs/demo.mp4)
 
-[Watch the demo](docs/demo.mp4), 3 min 46 s, narrated and captioned. Every result in it came from a real run of this version, on two made-up apps. One of them, the shop button a TV remote cannot press, is a browser test that was written up by hand.
+[Watch the demo](docs/demo.mp4), 3 min 46 s, narrated and captioned. Every result in it came from a real run of this version, on two made-up apps. One result, the shop button a TV remote cannot press, came from a browser test that was written up by hand.
 
 ```
                           security   tests      effects    trial      tickets    cluster    together
