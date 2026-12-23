@@ -33,6 +33,8 @@ import (
 
 const help = `seaworthy: which pull requests can merge now, in what order, and what stops the rest
 
+  seaworthy rule   DRAFT          before any code: run both readings of what a task leaves open, and ask you
+  seaworthy rulings               every ruling made here, and whether the code keeps it
   seaworthy plan                  judge every open branch and work out what can merge
   seaworthy check  [--head REF]   judge one branch on its own
   seaworthy brief  BRANCH         write a ready-to-start task for a branch that cannot merge
@@ -57,7 +59,7 @@ func main() {
 		fmt.Println(help)
 		return
 	}
-	cmds := map[string]func([]string) (int, error){"setup": setup, "init": initRepo, "check": check, "plan": plan, "brief": briefCmd, "board": board, "collect": collect, "post": post, "tickets": ticketsCmd, "scan": scanCmd, "effects": effectsCmd, "prepare": prepareCmd, "version": versionCmd}
+	cmds := map[string]func([]string) (int, error){"setup": setup, "init": initRepo, "check": check, "plan": plan, "brief": briefCmd, "board": board, "collect": collect, "post": post, "tickets": ticketsCmd, "scan": scanCmd, "effects": effectsCmd, "rule": ruleCmd, "rulings": rulingsCmd, "prepare": prepareCmd, "version": versionCmd}
 	f, ok := cmds[os.Args[1]]
 	if !ok {
 		fmt.Fprintf(os.Stderr, "seaworthy: no command called %q\n\n%s\n", os.Args[1], help)

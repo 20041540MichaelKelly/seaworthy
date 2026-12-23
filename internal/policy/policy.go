@@ -100,6 +100,24 @@ func (p *Policy) Projects() []string {
 	return p.Tickets.Projects
 }
 
+// Ruled returns the policy with rulings held to like any other ticket. A
+// repository that keeps rulings needs no other ticket for that.
+func (p *Policy) Ruled(project string) *Policy {
+	q, t := *p, Tickets{}
+	q.hash = p.Hash()
+	if p.Tickets != nil {
+		t = *p.Tickets
+	}
+	for _, x := range t.Projects {
+		if x == project {
+			return p
+		}
+	}
+	t.Projects = append(append([]string(nil), t.Projects...), project)
+	q.Tickets = &t
+	return &q
+}
+
 // Blocks reports whether a severity is serious enough to stop a merge.
 func (p *Policy) Blocks(severity string) bool {
 	return p.Vulnerabilities != "off" && severity != "unknown" && vuln.Rank(severity) >= vuln.Rank(p.Vulnerabilities)

@@ -1,0 +1,6 @@
+{
+  "name": "seaworthy",
+  "description": "Tools for deciding what a task means before it is built, and what can merge after.",
+  "owner": { "name": "Michael Kelly", "url": "https://github.com/20041540MichaelKelly" },
+  "plugins": [{ "name": "seaworthy", "source": "./plugin", "description": "Before any code is written, shows you what a task leaves open as two real results, and holds the code to the one you pick.", "category": "development" }]
+}

@@ -1,0 +1,44 @@
+{
+  "task": "Don't show a household the same ad more than 3 times a day",
+  "file": "src/lib/household.ts",
+  "function": "mayShow",
+  "signature": "mayShow(seen: { at: string; seconds: number }[], now: string, cap: number): boolean",
+  "gaps": [
+    {
+      "question": "When does the day start again?",
+      "given": "3 showings by 23:50, and a new request at 00:10",
+      "args": [[{ "at": "2026-12-01T20:15:00Z", "seconds": 30 }, { "at": "2026-12-01T22:40:00Z", "seconds": 30 }, { "at": "2026-12-01T23:50:00Z", "seconds": 30 }], "2026-12-02T00:10:00Z", 3],
+      "words": { "true": "Show the ad", "false": "No ad" },
+      "readings": [
+        {
+          "says": "The count starts again at midnight",
+          "code": "export function mayShow(seen, now, cap) {\n  return seen.filter((s) => s.at.slice(0, 10) === now.slice(0, 10)).length < cap;\n}"
+        },
+        {
+          "says": "The count covers the last 24 hours",
+          "code": "export function mayShow(seen, now, cap) {\n  const from = Date.parse(now) - 24 * 3600 * 1000;\n  return seen.filter((s) => Date.parse(s.at) > from).length < cap;\n}"
+        }
+      ]
+    },
+    {
+      "question": "Is the third showing allowed?",
+      "given": "2 showings today, and a new request",
+      "args": [[{ "at": "2026-12-01T09:00:00Z", "seconds": 30 }, { "at": "2026-12-01T10:00:00Z", "seconds": 30 }], "2026-12-01T11:00:00Z", 3],
+      "words": { "true": "Show the ad", "false": "No ad" },
+      "readings": [
+        { "says": "The third is the last one shown", "code": "export const mayShow = (seen, now, cap) => seen.length < cap;" },
+        { "says": "The third is still under the limit", "code": "export const mayShow = (seen, now, cap) => seen.length + 1 <= cap;" }
+      ]
+    },
+    {
+      "question": "Does a showing that was cut short count?",
+      "given": "2 watched to the end and 1 left after 2 seconds, and a new request",
+      "args": [[{ "at": "2026-12-01T09:00:00Z", "seconds": 30 }, { "at": "2026-12-01T10:00:00Z", "seconds": 30 }, { "at": "2026-12-01T10:30:00Z", "seconds": 2 }], "2026-12-01T11:00:00Z", 3],
+      "words": { "true": "Show the ad", "false": "No ad" },
+      "readings": [
+        { "says": "Every showing counts, however short", "code": "export const mayShow = (seen, now, cap) => seen.length < cap;" },
+        { "says": "Under 5 seconds does not count", "code": "export const mayShow = (seen, now, cap) => seen.filter((s) => s.seconds >= 5).length < cap;" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "hooks": {
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "command -v seaworthy >/dev/null 2>&1 || exit 0; seaworthy rulings --hook", "timeout": 300 }] }
+    ]
+  }
+}

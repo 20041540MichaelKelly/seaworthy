@@ -52,15 +52,21 @@ func (e *evidence) work() (r runs, err error) {
 	if e.Policy.Results == nil {
 		return r, errors.New("no way to read each test's result; set results in " + policy.File)
 	}
-	if r.before, err = e.Shared.onBase(e.Base, func() ([]criteria.Case, error) { return e.on(e.Base, nil) }); err != nil {
+	if r.before, err = e.Shared.onBase(e.Base, func() ([]criteria.Case, error) { return e.on(e.Base, ruledTests(e.Repo, e.Base)) }); err != nil {
 		return r, fmt.Errorf("on the base branch: %w", err)
 	}
-	if r.after, err = e.on(e.Head, nil); err != nil {
+	ruled := ruledTests(e.Repo, e.Head)
+	if r.after, err = e.on(e.Head, ruled); err != nil {
 		return r, err
 	}
 	over := e.originals(&r)
 	r.original = r.after
 	if len(over) > 0 {
+		for f, b := range ruled {
+			if _, ok := over[f]; !ok {
+				over[f] = b
+			}
+		}
 		if r.original, err = e.on(e.Head, over); err != nil {
 			return r, fmt.Errorf("with the original tests: %w", err)
 		}
