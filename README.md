@@ -1,6 +1,6 @@
 # Seaworthy
 
-[![Licence: MIT](https://img.shields.io/badge/licence-MIT-176b45)](LICENSE) [![Release: v0.1.0](https://img.shields.io/badge/release-v0.1.0-14303f)](https://github.com/20041540MichaelKelly/seaworthy/releases/tag/v0.1.0) ![Runs on Linux and macOS](https://img.shields.io/badge/runs_on-Linux_%7C_macOS-4c6572)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-176b45)](LICENSE) [![Release: v0.2.0](https://img.shields.io/badge/release-v0.2.0-14303f)](https://github.com/20041540MichaelKelly/seaworthy/releases) ![Runs on Linux and macOS](https://img.shields.io/badge/runs_on-Linux_%7C_macOS-4c6572)
 
 **Which open pull requests can merge right now, in what order, and what is stopping the rest?**
 
@@ -193,7 +193,7 @@ go build -o seaworthy ./cmd/seaworthy
 demo/run.sh
 ```
 
-It took under two minutes on two cores. The parts it is built from are fetched the first time they are needed. Two of them, Watertight and Exhibit, are in private repositories for now, so this needs git access to them. Package data in the demo is a saved copy, so the result is the same every time.
+It took under two minutes on two cores. The parts it is built from are fetched the first time they are needed. Three of them, Watertight, Exhibit and Shipshape, are in private repositories for now, so this needs git access to them. Package data in the demo is a saved copy, so the result is the same every time.
 
 On your own repository, run `seaworthy plan` from the checkout. It judges every local branch, works in a scratch clone and leaves yours alone.
 
