@@ -1,0 +1,12 @@
+* { box-sizing: border-box; }
+body { margin: 0; font: 17px/1.5 sans-serif; color: #1d2a33; background: #eef3f2; }
+header { background: #123c46; color: #fff; padding: 14px 20px; font-weight: 700; }
+main { max-width: 560px; margin: 0 auto; padding: 20px; }
+h1 { margin: 0 0 8px; font-size: 32px; line-height: 1.15; }
+label { display: block; margin-top: 14px; font-weight: 700; }
+input { width: 100%; padding: 11px; font: inherit; border: 1px solid #75878f; border-radius: 4px; }
+.hint { margin: 8px 0 16px; }
+button { width: 100%; padding: 14px; font: 700 18px sans-serif; color: #fff; background: #b3341c; border: 0; border-radius: 4px; }
+#message { margin: 0; }
+.bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; padding: 16px 20px; background: #123c46; color: #fff; font-size: 20px; }
+@media (max-width: 600px) { main { padding-bottom: 90px; } }
