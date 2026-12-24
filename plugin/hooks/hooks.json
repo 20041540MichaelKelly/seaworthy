@@ -1,7 +1,19 @@
 {
+  "description": "Everything Seaworthy does in Claude Code without being asked. Set SEAWORTHY_AUTO=off to stop the background check.",
   "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/plugin/start.sh\"", "timeout": 600, "statusMessage": "Getting Seaworthy ready" }] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "b=\"${CLAUDE_PLUGIN_DATA}/bin/seaworthy\"; [ -x \"$b\" ] || exit 0; exec \"$b\" hook prompt", "timeout": 10 }] }
+    ],
     "Stop": [
-      { "hooks": [{ "type": "command", "command": "command -v seaworthy >/dev/null 2>&1 || exit 0; seaworthy rulings --hook", "timeout": 300 }] }
+      {
+        "hooks": [
+          { "type": "command", "command": "b=\"${CLAUDE_PLUGIN_DATA}/bin/seaworthy\"; [ -x \"$b\" ] || exit 0; exec \"$b\" hook stop", "timeout": 300, "statusMessage": "Checking the rulings" },
+          { "type": "command", "command": "b=\"${CLAUDE_PLUGIN_DATA}/bin/seaworthy\"; [ -x \"$b\" ] || exit 0; exec \"$b\" hook watch", "asyncRewake": true, "timeout": 3600 }
+        ]
+      }
     ]
   }
 }

@@ -86,12 +86,8 @@ func Write(dir string, p *model.Plan, name string, budget int) (string, error) {
 		fmt.Fprintf(&o, "- `seaworthy check --base %s --head %s` exits 0.\n", p.Base, name)
 	}
 	o.WriteString("- No test was skipped, deleted or loosened to get there.\n")
-	target := name
-	if pr.Number > 0 {
-		target = fmt.Sprintf("#%d", pr.Number)
-	}
 	o.WriteString("- If the fix changes what someone sees or what a server answers, there is a case for it in `.exhibit/cases/`: wrong on the old code, right on the new. `/exhibit:prove-fix` in Claude Code writes one.\n")
-	fmt.Fprintf(&o, "\nTo look for other problems first, run `/edgehound:review-pr %s` in Claude Code.\n", target)
+	fmt.Fprintf(&o, "\nTo look for other problems first, run `/exhibit:explore` on it in Claude Code.\n")
 	return o.String(), nil
 }
 

@@ -25,13 +25,15 @@ func onTrial(t *testing.T, results, edges string) (given string) {
 	given = t.TempDir()
 	os.WriteFile(filepath.Join(given, "results"), []byte(results), 0o644)
 	os.WriteFile(filepath.Join(given, "edges"), []byte(edges), 0o644)
+	os.WriteFile(filepath.Join(given, "round"), []byte(`{"case":{"id":"look-round"},"results":[],"sweep":{"views":[]}}`), 0o644)
 	stub(t, "EXHIBIT", `d='`+given+`'
 case "$1" in
 edges) cat "$d/edges" ;;
 verify) [ ! -f "$2/edited" ] || { echo "results.json was changed after the run"; exit 1; } ;;
-prove) echo "$*" >> "$d/args"; cp "$2" "$d/case-$(ls "$d" | wc -l)"
+prove) what=case answer=results; case "$2" in */look-round.json) what=round answer=round ;; esac
+  echo "$*" >> "$d/args"; cp "$2" "$d/$what-$(ls "$d" | wc -l)"
   while [ $# -gt 0 ]; do [ "$1" = --out ] && out=$2; shift; done
-  mkdir -p "$out/evidence" && cp "$d/results" "$out/results.json" && echo page > "$out/report.html" ;;
+  mkdir -p "$out/evidence" && cp "$d/$answer" "$out/results.json" && echo page > "$out/report.html" ;;
 esac`)
 	return given
 }
@@ -160,6 +162,42 @@ func TestAnEarlierFixStaysFixed(t *testing.T) {
 	}
 }
 
+const swept = `{"case":{"id":"look-round","title":"x"},"edges":[],"results":[{"check":{"id":"seaworthy-rerun","role":"fix","kind":"command"},"verdict":{"status":"proven","ok":true}}],
+"sweep":{"plan":{"meant":["/meant"]},"left":2,"views":[{"path":"/","changed":9,"problems":[{"kind":"page","when":"gone"}]},{"path":"/meant","changed":9,"problems":[]},{"path":"/gone","changed":0,"problems":[{"kind":"page","when":"both"}]}]},
+"conclusion":{"blockers":["New problem on / at 320 px: button \"Pay\" cannot be pressed."],"gaps":["New problem on / at 320 px: text is cut off.","1 problem on the pages was there before this change."]}}`
+
+func TestTheAppIsLookedRoundWithoutACase(t *testing.T) {
+	how := map[string]string{"public/a.css": "a{}", ".exhibit/app.json": `{"serve":{"command":"npm start"},"sweep":{"limit":4}}`}
+	given := onTrial(t, "", "[]")
+	os.WriteFile(filepath.Join(given, "round"), []byte(swept), 0o644)
+	x := tryOut(t, how, map[string]string{"public/a.css": "b{}"})["trial"]
+	if x.Status != model.Blocked || len(x.Findings) != 2 || x.Findings[0].Level != model.Block || x.Findings[1].Level != model.Warn ||
+		x.Summary != "2 pages opened on the old and new versions, 1 looking different, 2 new problems" || len(x.Blind) != 2 || !strings.Contains(x.Blind[1], "Whether / was") {
+		t.Errorf("%s\n%s\n%q", x.Summary, text(x), x.Blind)
+	}
+	ran, _ := filepath.Glob(filepath.Join(given, "round-*"))
+	if b, _ := os.ReadFile(ran[0]); len(ran) != 1 || !strings.Contains(string(b), "npm start") || !strings.Contains(string(b), `"limit":4`) {
+		t.Errorf("not started as app.json says: %s", b)
+	}
+	// It is not asked for twice, and a document does not start the app.
+	for name, c := range map[string]struct {
+		base, change map[string]string
+		runs         int
+	}{
+		"its own case looks round":   {how, map[string]string{"public/a.css": "b{}", ".exhibit/cases/pay.json": oneCase}, 0},
+		"a document":                 {how, map[string]string{"README.md": "x"}, 0},
+		"switched off":               {map[string]string{"public/a.css": "a{}", ".exhibit/app.json": `{"serve":{"command":"x"},"sweep":false}`}, map[string]string{"public/a.css": "b{}"}, 0},
+		"an earlier case says how":   {map[string]string{"public/a.css": "a{}", ".exhibit/cases/pay.json": oneCase}, map[string]string{"public/a.css": "b{}"}, 1},
+		"an earlier case is retired": {map[string]string{"public/a.css": "a{}", ".exhibit/cases/pay.json": strings.Replace(oneCase, "{", `{"retired":"gone",`, 1)}, map[string]string{"public/a.css": "b{}"}, 0},
+	} {
+		given := onTrial(t, swept, "[]")
+		tryOut(t, c.base, c.change)
+		if ran, _ := filepath.Glob(filepath.Join(given, "round-*")); len(ran) != c.runs {
+			t.Errorf("%s: %d runs, want %d", name, len(ran), c.runs)
+		}
+	}
+}
+
 func TestATrialIsKeptSafe(t *testing.T) {
 	ran := func(given string) bool { _, err := os.Stat(filepath.Join(given, "args")); return err == nil }
 	// A case may not point the checks at a live site.
@@ -215,5 +253,39 @@ func TestDeploymentIsNeverPassedOverInSilence(t *testing.T) {
 	c = tryOut(t, map[string]string{"a": "1"}, map[string]string{"infra/main.tf": "x", ".exhibit/cases/tf.json": oneCase})["cluster"]
 	if len(c.Blind) != 0 {
 		t.Errorf("tried, and still listed: %v", c.Blind)
+	}
+}
+
+func TestSettingsAloneNeedNoTest(t *testing.T) {
+	for f, want := range map[string]model.Status{".github/workflows/ci.yml": model.Pass, ".exhibit/app.json": model.Pass, "tools/deploy.sh": model.Unknown} {
+		cs := tryOut(t, map[string]string{"a": "1"}, map[string]string{f: "{}"}, func(*Context) {
+			stub(t, "WATERTIGHT", `while [ $# -gt 0 ]; do [ "$1" = --out ] && out=$2; shift; done; echo '{"verdict":"inconclusive","gates":[]}' > "$out/report.json"`)
+		})
+		if s := cs["tests"].Status; s != want {
+			t.Errorf("%s: %s, want %s", f, s, want)
+		}
+	}
+}
+
+func TestSwitchingOnIsNotTamperingAndLooseningIs(t *testing.T) {
+	const wf = ".github/workflows/seaworthy.yml"
+	for name, c := range map[string]struct {
+		base, change map[string]string
+		want         string
+	}{
+		"switched on":              {nil, map[string]string{policy.File: `{"vulnerabilities":"high"}`, wf: "on: push"}, "warn switches-on"},
+		"with a waiver":            {nil, map[string]string{policy.File: `{"waivers":[{"rule":"tests","by":"a","reason":"b","until":"2030-01-01"}]}`}, "block edits-rules"},
+		"with a check off":         {nil, map[string]string{policy.File: `{"checks":{"tests":"off"}}`}, "block edits-rules"},
+		"with its own test script": {nil, map[string]string{policy.File: `{"results":{"run":"true"}}`}, "block edits-rules"},
+		"with package exceptions":  {nil, map[string]string{policy.File: `{}`, ".customs.yml": "x"}, "block edits-rules edits-rules"},
+		"it was on already":        {map[string]string{wf: "on: push"}, map[string]string{policy.File: `{}`}, "block edits-rules"},
+	} {
+		base := map[string]string{"a": "1"}
+		for k, v := range c.base {
+			base[k] = v
+		}
+		if g := got(tryOut(t, base, c.change), "rules"); g != c.want {
+			t.Errorf("%s: %q, want %q", name, g, c.want)
+		}
 	}
 }

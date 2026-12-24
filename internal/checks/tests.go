@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -184,6 +185,8 @@ func tests(e *evidence) model.Check {
 		}
 	}
 	switch {
+	case p.Verdict == "inconclusive" && bad == 0 && len(open) == 0 && settingsOnly(e.files):
+		out.Summary = "only settings changed, and no test could cover those"
 	case p.Verdict == "inconclusive" && bad == 0:
 		out.Status, out.Summary = model.Unknown, "could not finish: "+strings.Join(open, ", ")
 		if len(open) == 0 {
@@ -197,6 +200,19 @@ func tests(e *evidence) model.Check {
 		out.Summary = "its tests " + strings.Join(good, ", ")
 	}
 	return out
+}
+
+var setting = regexp.MustCompile(`^(seaworthy\.json|\.github/workflows/[^/]+\.ya?ml|(.*/)?\.exhibit/(app\.json|\.gitignore))$`)
+
+// settingsOnly says whether all that changed is how the project is checked.
+// That is for a person to read, which other findings ask for, not for a test.
+func settingsOnly(files []string) bool {
+	for _, f := range files {
+		if !setting.MatchString(f) {
+			return false
+		}
+	}
+	return len(files) > 0
 }
 
 // plain replaces "npm test fails" with which test, and why.

@@ -33,7 +33,7 @@ type Context struct {
 	Base   string    // commit the branch left the base at
 	Head   string
 	Policy *policy.Policy
-	QA     string // Edgehound run directory or findings.md, if there is one
+	QA     string // a run made by hand: Exhibit's evidence, or a findings.md, if there is one
 	Now    time.Time
 
 	About   string        // branch name and title, to find its ticket
@@ -119,7 +119,7 @@ func Again(c Context) (out []model.Check, again bool) {
 		return []model.Check{{Name: "rules", Mode: "block", Status: model.Unknown, Summary: err.Error()}}, false
 	}
 	e := &evidence{Context: c, files: files}
-	out = []model.Check{rules(files)}
+	out = []model.Check{rules(c, files)}
 	out[0].Kind = e.kind().Name()
 	if s := e.kind().Say(); s != "" {
 		out[0].Summary = out[0].Kind + " change (" + s + "), " + out[0].Summary
@@ -276,8 +276,15 @@ func waived(fs []model.Finding) (n int) {
 }
 
 // rules stops a pull request from editing the rules it is judged by.
-func rules(files []string) model.Check {
+func rules(c Context, files []string) model.Check {
 	g := model.Check{Name: "rules", Mode: "block", Status: model.Pass, Summary: "judged by the base branch's rules"}
+	if switchesOn(c, files) {
+		g.Findings = []model.Finding{{Check: "rules", Rule: "switches-on", Level: model.Warn, File: policy.File, Line: 1, Title: "This switches Seaworthy on here",
+			Detail: "There were no rules before it, and its own are no looser than the defaults that apply without any.", Fix: "Someone who looks after this repository should be the one to merge it."}}
+		g.Summary = "switches Seaworthy on"
+		g.Decide()
+		return g
+	}
 	for _, f := range files {
 		if own.MatchString(f) {
 			g.Findings = append(g.Findings, model.Finding{Check: "rules", Rule: "edits-rules", Level: model.Block, File: f, Line: 1,
@@ -288,6 +295,31 @@ func rules(files []string) model.Check {
 	}
 	g.Decide()
 	return g
+}
+
+// switchesOn says whether this only adds rules where there were none, and none
+// that let more through than having no rules file does.
+func switchesOn(c Context, files []string) bool {
+	for _, f := range files {
+		if f == ".customs.yml" { // this one can let packages through
+			return false
+		}
+	}
+	list, err := c.Repo.Git("ls-tree", "-r", "-z", "--name-only", c.Base)
+	if err != nil {
+		return false
+	}
+	for _, f := range strings.Split(list, "\x00") {
+		if own.MatchString(f) {
+			return false
+		}
+	}
+	b, ok := c.Repo.Show(c.Head, policy.File)
+	if !ok {
+		return false
+	}
+	p, err := policy.Parse(b)
+	return err == nil && len(p.Waivers)+len(p.Verify)+len(p.Prepare) == 0 && p.Results == nil && len(p.Floor(policy.Default())) == 0
 }
 
 func failed(format string, a ...any) model.Check {

@@ -138,6 +138,9 @@ func Install(name string) error {
 		c := exec.Command(cmd, args...)
 		c.Dir, c.Env = tmp, append(env, "GIT_TERMINAL_PROMPT=0", "GOWORK=off", "GOFLAGS=")
 		if out, err := c.CombinedOutput(); err != nil {
+			if strings.Contains(string(out), "could not read Username") {
+				return fmt.Errorf("%s is in a private repository that cannot be read from here. Give SEAWORTHY_TOOLS_TOKEN a read-only GitHub token; in a workflow, that is a repository secret of the same name", name)
+			}
 			return fmt.Errorf("%s: %s %s failed: %s", name, cmd, args[0], strings.TrimSpace(string(out)))
 		}
 		return nil

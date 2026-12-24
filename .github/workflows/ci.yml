@@ -21,3 +21,36 @@ jobs:
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test ./...
+
+  # The action other repositories use, run for real on a project small enough to be quick.
+  # It drops a price check and says so in no test, so the answer has to be "blocked".
+  # It is given no token, because everything it fetches has to be there for anyone.
+  action:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: seaworthy, persist-credentials: false }
+      - name: Make a small project
+        run: |
+          git init -q -b main . && git config user.name CI && git config user.email ci@example.com
+          echo seaworthy/ > .gitignore
+          echo '{ "type": "module", "scripts": { "test": "node --test" } }' > package.json
+          echo 'export const price = (n) => (n > 9 ? n * 90 : n * 100);' > price.js
+          echo "import test from 'node:test'; import assert from 'node:assert'; import { price } from './price.js'; test('one', () => assert.equal(price(1), 100));" > price.test.js
+          git add -A && git commit -qm 'A shop' && git switch -qc cheaper
+          echo 'export const price = (n) => (n > 9 ? n * 80 : n * 100);' > price.js && git commit -qam 'Cheaper for groups'
+      - uses: ./seaworthy
+        id: check
+        continue-on-error: true
+        with:
+          command: check
+          base: main
+          head: cheaper
+      - name: It gave an answer, and not a pass
+        if: always()
+        run: |
+          jq '.pr | {verdict, checks: [.checks[] | {name, status, summary}]}' "$RUNNER_TEMP/seaworthy/report.json"
+          jq -e '.pr.verdict == "block" and ([.pr.checks[] | select(.status == "unknown")] == []) and ([.pr.checks[].name] | contains(["security", "tests", "effects"]))' "$RUNNER_TEMP/seaworthy/report.json"
+          test '${{ steps.check.outcome }}' = failure
