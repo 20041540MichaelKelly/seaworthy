@@ -73,7 +73,7 @@ Then work as you always do. There is nothing else to type.
 - Your answer, when a task could mean two things.
 - Claude Code asks your permission before it runs a command it has not run before, and that includes these. You can choose to always allow `seaworthy`.
 - Merging. Nothing here ever does it.
-- In GitHub's settings, once for each repository: require the `seaworthy` status, and add a `SEAWORTHY_TOOLS_TOKEN` secret while any [part it is built from](#what-it-is-built-from) is private. `seaworthy init` lists exactly what is needed, and Claude passes that on.
+- In GitHub's settings, once for each repository: require the `seaworthy` status. `seaworthy init` lists anything else that is needed, and Claude passes that on.
 
 **It knows when to stop.** Only commits made in your session, under your name, are checked. Somebody else's branch is left alone. Claude is sent back three times at most, and is then told to stop and explain to you what is left. The check runs at low priority and takes as long as your tests do, several times over; if you commit again meanwhile, the older one is dropped. Setting `SEAWORTHY_AUTO=off` stops the background check.
 
@@ -273,7 +273,7 @@ go build -o seaworthy ./cmd/seaworthy
 demo/run.sh
 ```
 
-It takes about three minutes on two cores. The parts it is built from are fetched the first time they are needed. Three of them, Watertight, Exhibit and Shipshape, are in private repositories for now, so this needs git access to them. Package data in the demo is a saved copy, so the result is the same every time.
+It takes about three minutes on two cores. The parts it is built from are fetched the first time they are needed. They are all public, so this needs no sign-in. Package data in the demo is a saved copy, so the result is the same every time.
 
 On your own repository, run `seaworthy plan` from the checkout. It judges every local branch, works in a scratch clone and leaves yours alone.
 
@@ -307,7 +307,7 @@ Claude Code runs this for you when you say yes to its offer. The two options are
 
 This adds `seaworthy.json` and three workflows. One judges each pull request on its own. One scans everything in use every day. The third compares the open pull requests and sets a single `seaworthy` status: green to merge, pending while it waits for another, red when it needs a fix. Require that status in branch protection.
 
-At a company, copy this repository into your organisation and pass `--from YOUR-ORG/seaworthy@COMMIT`. For acceptance criteria, set the variables `JIRA_BASE_URL` and `JIRA_EMAIL` and the secret `JIRA_API_TOKEN`; the token is only given to jobs that never run pull request code. If any tool stays in a private repository, add a read-only token as the `SEAWORTHY_TOOLS_TOKEN` secret. Everything runs on your own runners. Two things go outside: package names and versions are looked up on the npm, PyPI and OSV services, and tickets are read from your Jira.
+At a company, copy this repository into your organisation and pass `--from YOUR-ORG/seaworthy@COMMIT`. For acceptance criteria, set the variables `JIRA_BASE_URL` and `JIRA_EMAIL` and the secret `JIRA_API_TOKEN`; the token is only given to jobs that never run pull request code. If you keep a private copy of any tool, add a read-only token as the `SEAWORTHY_TOOLS_TOKEN` secret. Everything runs on your own runners. Two things go outside: package names and versions are looked up on the npm, PyPI and OSV services, and tickets are read from your Jira.
 
 For one page across many repositories, collect their `plan.json` files and run `seaworthy board */plan.json`.
 

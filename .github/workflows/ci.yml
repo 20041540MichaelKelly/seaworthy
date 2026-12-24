@@ -24,7 +24,7 @@ jobs:
 
   # The action other repositories use, run for real on a project small enough to be quick.
   # It drops a price check and says so in no test, so the answer has to be "blocked".
-  # Without SEAWORTHY_TOOLS_TOKEN the private parts cannot be fetched, and it has to say that instead.
+  # It is given no token, because everything it fetches has to be there for anyone.
   action:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -48,10 +48,9 @@ jobs:
           command: check
           base: main
           head: cheaper
-          tools-token: ${{ secrets.SEAWORTHY_TOOLS_TOKEN }}
       - name: It gave an answer, and not a pass
         if: always()
         run: |
           jq '.pr | {verdict, checks: [.checks[] | {name, status, summary}]}' "$RUNNER_TEMP/seaworthy/report.json"
-          jq -e '(.pr.verdict == "block" or .pr.verdict == "unknown") and ([.pr.checks[].name] | contains(["security", "tests", "effects"]))' "$RUNNER_TEMP/seaworthy/report.json"
+          jq -e '.pr.verdict == "block" and ([.pr.checks[] | select(.status == "unknown")] == []) and ([.pr.checks[].name] | contains(["security", "tests", "effects"]))' "$RUNNER_TEMP/seaworthy/report.json"
           test '${{ steps.check.outcome }}' = failure
