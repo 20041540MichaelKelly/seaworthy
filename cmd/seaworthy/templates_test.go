@@ -55,6 +55,18 @@ func TestWorkflowsKeepSecretsAwayFromPullRequestCode(t *testing.T) {
 	}
 }
 
+func TestEveryJobCanFetchTheAction(t *testing.T) {
+	for _, f := range []string{"seaworthy.yml", "seaworthy-plan.yml", "seaworthy-scan.yml"} {
+		b, _ := templates.ReadFile("templates/" + f)
+		all := strings.Contains(string(b), "\npermissions:\n  contents: read\n")
+		for name, j := range jobs(t, f) {
+			if own := strings.Contains(j, "permissions:"); own && !strings.Contains(j, "contents: read") || !own && !all {
+				t.Errorf("%s, job %s cannot read contents, so it cannot fetch the action from a private repository", f, name)
+			}
+		}
+	}
+}
+
 func TestTheCheckRunsWhateverBecameOfJira(t *testing.T) {
 	js := jobs(t, "seaworthy.yml")
 	if !strings.Contains(js["check"], "!cancelled()") {

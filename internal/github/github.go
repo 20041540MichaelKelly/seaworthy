@@ -65,6 +65,9 @@ func (c *Client) do(method, path string, in, out any) error {
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	req.Header.Set("Accept", "application/vnd.github+json")
+	if in != nil { // GitHub puts up with it missing; a company's proxy may not
+		req.Header.Set("Content-Type", "application/json")
+	}
 	res, err := c.HTTP.Do(req)
 	if err != nil {
 		return err

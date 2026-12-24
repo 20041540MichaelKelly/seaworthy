@@ -62,7 +62,7 @@ jobs:
   post:
     needs: plan
     runs-on: __RUNNER__
-    permissions: { pull-requests: write, statuses: write }
+    permissions: { contents: read, pull-requests: write, statuses: write } # contents: to fetch the action, where that is private
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: seaworthy-plan, path: "${{ runner.temp }}/seaworthy-plan" }
