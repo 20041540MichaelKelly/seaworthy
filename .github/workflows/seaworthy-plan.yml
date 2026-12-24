@@ -1,0 +1,72 @@
+name: Seaworthy plan
+
+# Compares the open pull requests with each other and says which can merge, in what order.
+# Runs after each check, after each merge, and when you ask.
+on:
+  workflow_run:
+    workflows: [Seaworthy]
+    types: [completed]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: seaworthy-plan
+  cancel-in-progress: true
+
+jobs:
+  collect:
+    # A run that was overtaken by a newer push, or skipped for a draft, has nothing to add.
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion != 'cancelled' && github.event.workflow_run.conclusion != 'skipped')
+    runs-on: ubuntu-latest
+    permissions: { contents: read, pull-requests: read, actions: read }
+    steps:
+      - uses: 20041540MichaelKelly/seaworthy@a3844aedcd83726c2265489edcc91bd43cc5ba53 # main
+        with:
+          command: collect
+          base: ${{ github.event.repository.default_branch }}
+          github-token: ${{ github.token }}
+          jira-url: ${{ vars.JIRA_BASE_URL }}
+          jira-email: ${{ vars.JIRA_EMAIL }}
+          jira-token: ${{ secrets.JIRA_API_TOKEN }}
+          jira-field: ${{ vars.JIRA_CRITERIA_FIELD }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: seaworthy-open, path: "${{ runner.temp }}/seaworthy", retention-days: 1 }
+
+  # Pull request code runs in this job, so it holds no write access. Forks are left out.
+  plan:
+    needs: collect
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
+      # Add the same setup steps as in seaworthy.yml here.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: seaworthy-open, path: "${{ runner.temp }}/seaworthy" }
+      - uses: 20041540MichaelKelly/seaworthy@a3844aedcd83726c2265489edcc91bd43cc5ba53 # main
+        with:
+          command: plan
+          base: ${{ github.event.repository.default_branch }}
+          tools-token: ${{ secrets.SEAWORTHY_TOOLS_TOKEN }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: seaworthy-plan, path: "${{ runner.temp }}/seaworthy-plan", retention-days: 30 }
+
+  # Holds the write access, so it never checks out or runs pull request code.
+  post:
+    needs: plan
+    runs-on: ubuntu-latest
+    permissions: { pull-requests: write, statuses: write }
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: seaworthy-plan, path: "${{ runner.temp }}/seaworthy-plan" }
+      - uses: 20041540MichaelKelly/seaworthy@a3844aedcd83726c2265489edcc91bd43cc5ba53 # main
+        with:
+          command: post
+          github-token: ${{ github.token }}

@@ -1,0 +1,33 @@
+name: Seaworthy scan
+
+# Looks up every package in use, once a day. A package that was safe when it was
+# merged can have a vulnerability published against it later.
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+
+# Reads lockfiles and runs no project code, so it may hold write access to issues.
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: seaworthy-scan
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
+      # Fails when something is serious enough to block, so the run shows red too.
+      - uses: 20041540MichaelKelly/seaworthy@a3844aedcd83726c2265489edcc91bd43cc5ba53 # main
+        with:
+          command: scan
+          base: ${{ github.event.repository.default_branch }}
+          github-token: ${{ github.token }}
