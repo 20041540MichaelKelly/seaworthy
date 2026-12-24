@@ -1,0 +1,23 @@
+{
+  "key": "RULING-1",
+  "task": "Add an offer: buy 3 tickets, get 1 free",
+  "file": "price.mjs",
+  "function": "total",
+  "signature": "total(qty)",
+  "rulings": [
+    {
+      "n": 1,
+      "question": "Someone buys 8. Is that one free ticket, or two?",
+      "says": "Every fourth ticket is free",
+      "given": "8 tickets at €10 each",
+      "args": [
+        8
+      ],
+      "gives": 6000,
+      "shown": "€60.00",
+      "not": "One free ticket for each booking",
+      "by": "Michael Kelly",
+      "on": "2026-12-24"
+    }
+  ]
+}

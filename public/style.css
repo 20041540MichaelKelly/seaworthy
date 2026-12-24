@@ -10,3 +10,5 @@ button { width: 100%; padding: 14px; font: 700 18px sans-serif; color: #fff; bac
 #message { margin: 0; }
 .bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; padding: 16px 20px; background: #123c46; color: #fff; font-size: 20px; }
 @media (max-width: 600px) { main { padding-bottom: 90px; } }
+.offer { position: fixed; left: 0; right: 0; bottom: 62px; margin: 0; padding: 14px 20px; background: #ffd54a; }
+.offer strong { display: block; font-size: 20px; }
