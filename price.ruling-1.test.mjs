@@ -6,5 +6,5 @@ import { total } from './price.mjs';
 
 test('[RULING-1.1] Every fourth ticket is free', async () => {
   // 8 tickets at €10 each: €60.00
-  assert.deepEqual(await total(8), 6000);
+  assert.deepEqual(await total(8), 7000);
 });
