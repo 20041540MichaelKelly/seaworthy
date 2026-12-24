@@ -311,7 +311,7 @@ At a company, copy this repository into your organisation and pass `--from YOUR-
 
 For one page across many repositories, collect their `plan.json` files and run `seaworthy board */plan.json`.
 
-> **Status:** the plugin has been run in real Claude Code sessions with a stand-in for the model, which shows that everything fires, is delivered and stops when it should. How well Claude judges what is worth asking has not been measured there. The action is run on GitHub for each pull request to this repository, on a small project. The workflows that `init` writes have not yet run on a live pull request, and the Jira reader and the OSV lookup have been tested against stand-in servers, not the real ones. Try it on one quiet repository first, without requiring the status.
+> **Status:** the plugin has been run in real Claude Code sessions with a stand-in for the model, which shows that everything fires, is delivered and stops when it should. How well Claude judges what is worth asking has not been measured there. The action is run on GitHub for each pull request to this repository, on a small project. The workflows that `init` writes have judged two live pull requests, [one ready](https://github.com/20041540MichaelKelly/seaworthy/pull/12) and [one stopped](https://github.com/20041540MichaelKelly/seaworthy/pull/13). There the plan was started by a label, because the demo was not on the default branch, so its own triggers are still untried. The daily scan has not run live, and the Jira reader and the OSV lookup have been tested against stand-in servers, not the real ones. Try it on one quiet repository first, without requiring the status.
 
 ## Policy
 

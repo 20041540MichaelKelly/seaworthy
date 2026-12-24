@@ -24,6 +24,9 @@ func serve(t *testing.T, h func(method, path, body string) (int, any)) *Client {
 			t.Error("no token sent")
 		}
 		b, _ := io.ReadAll(r.Body)
+		if len(b) > 0 && r.Header.Get("Content-Type") != "application/json" {
+			t.Errorf("%s %s does not say it is sending JSON", r.Method, r.URL)
+		}
 		code, v := h(r.Method, strings.TrimPrefix(r.URL.String(), "/repos/o/r"), string(b))
 		w.WriteHeader(code)
 		if raw, ok := v.([]byte); ok {
