@@ -1,0 +1,31 @@
+{
+  "id": "buy-3-get-1",
+  "title": "Buy 3 tickets, get 1 free",
+  "criteria": [{ "id": "AC1", "text": "Every fourth ticket is free, on the page and at the till, and people can still pay on a phone" }],
+  "checks": [
+    {
+      "id": "charged", "title": "Eight people are charged €60", "role": "fix", "criterion": "AC1", "covers": ["E-3b018"],
+      "kind": "http", "steps": [{ "path": "/orders", "json": { "name": "Aoife", "qty": 8 } }],
+      "symptom": [{ "that": "body.cents", "is": 8000 }],
+      "expect": [{ "that": "body.cents", "is": 6000 }]
+    },
+    {
+      "id": "shown", "title": "Eight people are shown €60 before they pay", "role": "fix", "criterion": "AC1",
+      "kind": "page", "path": "/", "viewport": [390, 700], "steps": [{ "fill": ["#qty", "8"] }],
+      "symptom": [{ "that": "text", "of": "#total", "is": "€80.00" }],
+      "expect": [{ "that": "text", "of": "#total", "is": "€60.00" }]
+    },
+    {
+      "id": "three", "title": "Three people still pay for three", "role": "guard", "covers": ["E-3b018"],
+      "kind": "http", "steps": [{ "path": "/orders", "json": { "name": "Aoife", "qty": 3 } }],
+      "expect": [{ "that": "body.cents", "is": 3000 }]
+    },
+    {
+      "id": "small-phone", "title": "On a small phone, someone can press Pay now and book", "role": "guard", "criterion": "AC1", "covers": ["E-3d522"],
+      "kind": "page", "path": "/", "viewport": [320, 568],
+      "steps": [{ "fill": ["#name", "Aoife"] }, { "scrollTo": 9999 }, { "click": "#pay" }, { "waitFor": "#message:not(:empty)" }],
+      "expect": [{ "that": "text", "of": "#message", "is": "Booked. Your order is number 1." }]
+    }
+  ],
+  "notTested": [{ "what": "Safari", "why": "Only Chrome was available" }]
+}
