@@ -2,13 +2,10 @@ name: Seaworthy plan
 
 # Compares the open pull requests with each other and says which can merge, in what order.
 # Runs after each check, after each merge, and when you ask.
+# Demo only: this branch is not the default one, so a label starts it here.
 on:
-  workflow_run:
-    workflows: [Seaworthy]
-    types: [completed]
-  push:
-    branches: [main]
-  workflow_dispatch:
+  pull_request:
+    types: [labeled]
 
 permissions: {}
 
@@ -26,7 +23,7 @@ jobs:
       - uses: 20041540MichaelKelly/seaworthy@a3844aedcd83726c2265489edcc91bd43cc5ba53 # main
         with:
           command: collect
-          base: ${{ github.event.repository.default_branch }}
+          base: demo/cinema
           github-token: ${{ github.token }}
           jira-url: ${{ vars.JIRA_BASE_URL }}
           jira-email: ${{ vars.JIRA_EMAIL }}
@@ -46,14 +43,14 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-          ref: ${{ github.event.repository.default_branch }}
+          ref: demo/cinema
       # Add the same setup steps as in seaworthy.yml here.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: seaworthy-open, path: "${{ runner.temp }}/seaworthy" }
       - uses: 20041540MichaelKelly/seaworthy@a3844aedcd83726c2265489edcc91bd43cc5ba53 # main
         with:
           command: plan
-          base: ${{ github.event.repository.default_branch }}
+          base: demo/cinema
           tools-token: ${{ secrets.SEAWORTHY_TOOLS_TOKEN }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: seaworthy-plan, path: "${{ runner.temp }}/seaworthy-plan", retention-days: 30 }
