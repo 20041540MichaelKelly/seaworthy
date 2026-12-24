@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -37,15 +36,24 @@ func ruleCmd(args []string) (int, error) {
 	term := fs.Bool("terminal", false, "ask here instead of on a page")
 	quiet := fs.Bool("no-open", false, "print the page's address without opening it")
 	most := fs.Int("max", 3, "most questions to ask; the rest are listed as assumed")
+	chat := fs.Bool("chat", away(), "list the questions for a coding agent to ask in the chat (default when this is not the person's own machine)")
+	var picked list
+	fs.Var(&picked, "picked", "what the person picked in the chat, one for each question in order: a, b, either, or \"neither: what they said\" (repeatable)")
 	wait := fs.Duration("wait", 30*time.Minute, "how long to wait for an answer")
 	if err := fs.Parse(args); err != nil {
 		return 2, err
 	}
-	if fs.NArg() != 1 {
+	draft, more := fs.Arg(0), fs.Args()
+	if len(more) > 0 { // flags can come after it, too
+		if err := fs.Parse(more[1:]); err != nil {
+			return 2, err
+		}
+	}
+	if draft == "" || fs.NArg() > 0 {
 		return 2, errors.New("give it one draft: seaworthy rule DRAFT.json (or - to read it from standard input)")
 	}
-	b, err := os.ReadFile(fs.Arg(0))
-	if fs.Arg(0) == "-" {
+	b, err := os.ReadFile(draft)
+	if draft == "-" {
 		b, err = io.ReadAll(os.Stdin)
 	}
 	if err != nil {
@@ -102,6 +110,11 @@ func ruleCmd(args []string) (int, error) {
 		if set, again, err = ruling.Decide(key, d, ask, ps, by, time.Now()); err != nil {
 			return ruling.Said{}, err
 		}
+		for i := range set.Rulings {
+			if len(picked) > 0 {
+				set.Rulings[i].Asked = "in the chat"
+			}
+		}
 		for _, t := range left {
 			set.Assumed = append(set.Assumed, ruling.Assumed{Question: t.Question, Says: t.Readings[0].Says})
 		}
@@ -123,7 +136,19 @@ func ruleCmd(args []string) (int, error) {
 		return out, nil
 	}
 	cards := ruling.Cards(ask, sets)
-	if *term {
+	if len(picked) > 0 {
+		var ps []ruling.Pick
+		for _, p := range picked {
+			what, note, _ := strings.Cut(p, ":")
+			ps = append(ps, ruling.Pick{Pick: strings.TrimSpace(what), Note: strings.TrimSpace(note)})
+		}
+		if _, err := save(ps); err != nil {
+			return 2, err
+		}
+	} else if *chat && !*term {
+		putInChat(draft, cards)
+		return 0, nil
+	} else if *term {
 		ps, err := ruling.AskHere(os.Stdin, os.Stdout, d.Task, cards)
 		if err != nil {
 			return 2, err
@@ -148,6 +173,25 @@ func ruleCmd(args []string) (int, error) {
 	}
 	report(set, again, wrote)
 	return 0, nil
+}
+
+// away says whether a page on this machine would open where nobody is looking.
+func away() bool {
+	return os.Getenv("CLAUDE_CODE_REMOTE") == "true" || os.Getenv("SSH_CONNECTION") != ""
+}
+
+func putInChat(draft string, cards []ruling.Card) {
+	fmt.Print("\nNothing is saved yet. A page here would not reach the person, so ask them in the chat, with your question tool if you have one.\nShow what was tried and both results in these words, and offer \"I don't mind\" and \"Neither\" as well. Do not say which you prefer, and do not answer for them.\n")
+	for i, c := range cards {
+		fmt.Printf("\n%d. %s\n   Tried: %s\n", i+1, c.Question, c.Given)
+		if c.Over != "" {
+			fmt.Printf("   This would replace %s\n", c.Over)
+		}
+		for _, o := range c.Options {
+			fmt.Printf("   %s  %s (%s)\n", o.Pick, o.Shown, o.Says)
+		}
+	}
+	fmt.Printf("\nThen save what they said, in this order: seaworthy rule %s%s\nEach is a, b, either, or \"neither: what should happen instead\".\n", draft, strings.Repeat(" --picked ...", len(cards)))
 }
 
 func report(s *ruling.Set, again, wrote []string) {
@@ -190,12 +234,12 @@ func browse(url string) {
 func rulingsCmd(args []string) (int, error) {
 	fs := flags("rulings")
 	dir := fs.String("repo", ".", "path to the repository")
-	hook := fs.Bool("hook", false, "answer as a Claude Code Stop hook: say nothing unless a ruling is broken")
+	old := fs.Bool("hook", false, "the earlier name of `hook stop`, for a plugin that has not been updated")
 	if err := fs.Parse(args); err != nil {
 		return 2, err
 	}
-	if *hook {
-		return stopHook(*dir)
+	if *old {
+		return hookCmd([]string{"stop"})
 	}
 	root, err := top(*dir)
 	if err != nil {
@@ -216,7 +260,10 @@ func rulingsCmd(args []string) (int, error) {
 			was = h.Set.Key
 			fmt.Printf("%s  %s\n", h.Set.Key, h.Set.Task)
 		}
-		word := "kept    "
+		word, asked := "kept    ", ""
+		if h.Rule.Asked != "" {
+			asked = ", " + h.Rule.Asked
+		}
 		switch {
 		case h.By != "":
 			word = "replaced"
@@ -224,7 +271,7 @@ func rulingsCmd(args []string) (int, error) {
 			word = "BROKEN  "
 			broken++
 		}
-		fmt.Printf("  %s [%s] %s\n               %s: %s (%s, %s)\n", word, h.ID, h.Rule.Says, h.Rule.Given, h.Rule.Shown, h.Rule.By, h.Rule.On)
+		fmt.Printf("  %s [%s] %s\n               %s: %s (%s, %s%s)\n", word, h.ID, h.Rule.Says, h.Rule.Given, h.Rule.Shown, h.Rule.By, h.Rule.On, asked)
 		if h.By != "" {
 			fmt.Printf("               by %s\n", h.By)
 		} else if !h.OK && h.Why != "" {
@@ -240,22 +287,10 @@ func rulingsCmd(args []string) (int, error) {
 	return 0, nil
 }
 
-// stopHook keeps a coding agent from finishing while a ruling is broken. It
-// asks once: an agent that has been sent back already is let go.
-func stopHook(dir string) (int, error) {
-	var in struct {
-		Active bool   `json:"stop_hook_active"`
-		Cwd    string `json:"cwd"`
-	}
-	json.NewDecoder(io.LimitReader(os.Stdin, 1<<20)).Decode(&in)
-	if in.Active {
-		return 0, nil
-	}
-	if in.Cwd != "" && dir == "." {
-		dir = in.Cwd
-	}
-	root, err := top(dir)
-	if err != nil {
+// heldTo keeps a coding agent from finishing while a ruling is broken. It asks
+// once: an agent that has been sent back already is let go.
+func heldTo(root string, again bool) (int, error) {
+	if again {
 		return 0, nil
 	}
 	if st, err := os.Stat(root + "/" + ruling.Dir); err != nil || !st.IsDir() {

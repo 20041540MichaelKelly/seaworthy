@@ -47,7 +47,8 @@ const help = `seaworthy: which pull requests can merge now, in what order, and w
 Day to day: plan, then brief for a branch that cannot merge, then check once it is fixed.
 Only what has changed since an earlier run today is run again; --fresh runs everything.
 
-Used by the workflows: collect, post, setup. seaworthy version says which one this is. Add -h to any command for its flags.
+With the Claude Code plugin and the workflows in place, nobody needs to type any of this.
+Used by those: hook, collect, post, setup. seaworthy version says which one this is. Add -h to any command for its flags.
 
 Exit codes for check: 0 ready, 1 blocked, 2 not proven or could not run.
 For scan: 0 nothing serious, 1 something to fix, 2 could not run.
@@ -59,7 +60,7 @@ func main() {
 		fmt.Println(help)
 		return
 	}
-	cmds := map[string]func([]string) (int, error){"setup": setup, "init": initRepo, "check": check, "plan": plan, "brief": briefCmd, "board": board, "collect": collect, "post": post, "tickets": ticketsCmd, "scan": scanCmd, "effects": effectsCmd, "rule": ruleCmd, "rulings": rulingsCmd, "prepare": prepareCmd, "version": versionCmd}
+	cmds := map[string]func([]string) (int, error){"setup": setup, "init": initRepo, "check": check, "plan": plan, "brief": briefCmd, "board": board, "collect": collect, "post": post, "tickets": ticketsCmd, "scan": scanCmd, "effects": effectsCmd, "rule": ruleCmd, "rulings": rulingsCmd, "hook": hookCmd, "prepare": prepareCmd, "version": versionCmd}
 	f, ok := cmds[os.Args[1]]
 	if !ok {
 		fmt.Fprintf(os.Stderr, "seaworthy: no command called %q\n\n%s\n", os.Args[1], help)
@@ -164,7 +165,7 @@ func check(args []string) (int, error) {
 	fs, c := flags("check"), common{}
 	c.add(fs)
 	head := fs.String("head", "HEAD", "branch or commit to judge")
-	qa := fs.String("qa", "", "a run made on your own machine: an Exhibit evidence folder, or an Edgehound run")
+	qa := fs.String("qa", "", "a run made on your own machine: an Exhibit evidence folder, or a findings.md written up by hand")
 	about := fs.String("about", "", "branch name and title, to find the ticket when --head is a commit")
 	out := fs.String("out", "", "also write report.json and report.md to this directory")
 	if err := fs.Parse(args); err != nil {
@@ -237,7 +238,7 @@ func plan(args []string) (int, error) {
 	c.add(fs)
 	var first, qa list
 	fs.Var(&first, "first", "branch that should go first if it is ready (repeatable)")
-	fs.Var(&qa, "qa", "BRANCH=DIR, a run made on your own machine, from Exhibit or Edgehound (repeatable)")
+	fs.Var(&qa, "qa", "BRANCH=DIR, a run made on your own machine: Exhibit's evidence, or a findings.md (repeatable)")
 	prs := fs.String("prs", "", "JSON list of pull requests, from `seaworthy collect` (default: every local branch)")
 	results := fs.String("results", "", "directory of earlier check results, from `seaworthy collect`")
 	name := fs.String("name", "", "repository name to show")
@@ -517,12 +518,21 @@ func initRepo(args []string) (int, error) {
 	runner := fs.String("runner", "ubuntu-latest", "runner label, or several separated by commas")
 	kube := fs.String("kubernetes", "", "CURRENT:TARGET versions, for example 1.35:1.36, to turn the cluster check on")
 	projects := fs.String("tickets", "", "ticket prefixes separated by commas, for example ADS,WEB, to hold changes to their acceptance criteria")
+	no := fs.Bool("no", false, "remember, on this machine only, that this repository does not want it, so Claude Code stops offering")
 	if err := fs.Parse(args); err != nil {
 		return 2, err
 	}
 	top, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
 	if err != nil {
 		return 2, errors.New("run this inside a git repository")
+	}
+	if *no {
+		d, err := notes(strings.TrimSpace(string(top)))
+		if err != nil {
+			return 2, err
+		}
+		fmt.Println("Noted. `seaworthy init` switches it on if you change your mind.")
+		return 0, os.WriteFile(filepath.Join(d, "declined"), nil, 0o600)
 	}
 	return 0, scaffold(strings.TrimSpace(string(top)), *from, *runner, *kube, *projects)
 }

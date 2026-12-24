@@ -1,5 +1,5 @@
 ---
-description: Before writing code, find what the task leaves unsaid, run both ways of reading it, and let the person pick the result they want. Each pick becomes a test. Use before building or changing behaviour in JavaScript, TypeScript or Go when the task could sensibly be read two ways, or when asked to use Precedent or make a ruling.
+description: Before writing code, find what the task leaves unsaid, run both ways of reading it, and let the person pick the result they want. Each pick becomes a test. Use it by yourself, without being asked, before building or changing behaviour in JavaScript, TypeScript or Go whenever the task could sensibly be read two ways, and when asked to use Precedent or make a ruling.
 argument-hint: "[the task, in your own words]"
 ---
 
@@ -8,6 +8,8 @@ argument-hint: "[the task, in your own words]"
 Task: `$ARGUMENTS`. If it is empty, use the task being discussed.
 
 You are about to guess at whatever this task does not say. Find those guesses, and have the person make the ones that matter. Write no code for the task until step 5.
+
+`seaworthy` is on your path. If it is not, it is at `${CLAUDE_PLUGIN_DATA}/bin/seaworthy`. Run it yourself: the person never has to.
 
 1. **Read first.** Read the code this touches, its tests, and `seaworthy rulings`, which lists what has been ruled here before. Anything already settled by one of those is not a question. Follow it.
 
@@ -23,6 +25,8 @@ You are about to guess at whatever this task does not say. Find those guesses, a
    Put the one that would hurt most first. At most three are asked. **If there is nothing worth asking, say so and build the task.** A dull question costs more than it saves.
 
 4. **Write the draft and run it.** Save this outside the repository, then run `seaworthy rule DRAFT.json` with the longest timeout you have. It opens a page and waits for the person. Tell them it is waiting, and give them the address it prints.
+
+   When Claude Code is not on the person's own machine, no page can reach them, so it prints the questions instead. Put them to the person in the chat, with your question tool if you have one, in the words it gives, and save what they say with `--picked`. If the person says they cannot open the page, run it again with `--chat`.
 
    ```json
    {
@@ -58,4 +62,4 @@ You are about to guess at whatever this task does not say. Find those guesses, a
 
 6. **Hand over.** Commit `.precedent/` and the tests with the code. Say what was ruled, and list what you assumed, so the person can object.
 
-Never answer the page yourself, and do not use `--terminal` to feed in answers. The ruling is worth something only because a person made it.
+Never answer for the person: not on the page, not through `--terminal`, and not through `--picked` before they have replied. The ruling is worth something only because a person made it.

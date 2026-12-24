@@ -1,9 +1,0 @@
-{
-  "name": "seaworthy",
-  "version": "0.3.0",
-  "description": "Before any code is written, shows you what a task leaves open as two real results, and holds the code to the one you pick.",
-  "author": { "name": "Michael Kelly", "url": "https://github.com/20041540MichaelKelly" },
-  "repository": "https://github.com/20041540MichaelKelly/seaworthy",
-  "license": "MIT",
-  "keywords": ["requirements", "acceptance-criteria", "ambiguity", "testing", "decisions"]
-}

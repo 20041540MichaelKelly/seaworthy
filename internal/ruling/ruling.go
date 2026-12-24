@@ -110,7 +110,8 @@ type Ruling struct {
 	Shown    string `json:"shown"` // the answer in words
 	Not      string `json:"not"`   // the reading that was turned down
 	By       string `json:"by"`
-	On       string `json:"on"` // YYYY-MM-DD
+	On       string `json:"on"`              // YYYY-MM-DD
+	Asked    string `json:"asked,omitempty"` // how, when it was not on Seaworthy's own page
 	Replaces string `json:"replaces,omitempty"`
 	Place
 }

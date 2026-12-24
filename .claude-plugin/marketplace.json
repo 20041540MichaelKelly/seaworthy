@@ -1,6 +1,19 @@
 {
   "name": "seaworthy",
-  "description": "Tools for deciding what a task means before it is built, and what can merge after.",
+  "description": "Decides what a task means before it is built, and shows that the result can merge.",
   "owner": { "name": "Michael Kelly", "url": "https://github.com/20041540MichaelKelly" },
-  "plugins": [{ "name": "seaworthy", "source": "./plugin", "description": "Before any code is written, shows you what a task leaves open as two real results, and holds the code to the one you pick.", "category": "development" }]
+  "plugins": [
+    {
+      "name": "seaworthy",
+      "source": "./",
+      "description": "Works by itself. Asks you what a task leaves open before the code is written, checks each commit in the background, and has Claude fix what it finds.",
+      "category": "development"
+    },
+    {
+      "name": "exhibit",
+      "source": { "source": "github", "repo": "20041540MichaelKelly/exhibit", "sha": "4e6fbd5844f9bb7116c3e3067f2904e99a945f36" },
+      "description": "Proves a fix by running the old version and the new one side by side. Seaworthy uses it, and installs it with itself.",
+      "category": "development"
+    }
+  ]
 }

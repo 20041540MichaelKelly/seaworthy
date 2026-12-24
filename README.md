@@ -47,6 +47,38 @@ Needs a fix
 
 That is the demo in [`demo/make.sh`](demo/make.sh), a made-up connected-TV ad server. All seventeen branches pass their own tests.
 
+## It runs by itself
+
+Install it once in Claude Code:
+
+```
+/plugin install seaworthy --marketplace 20041540MichaelKelly/seaworthy
+```
+
+Then work as you always do. There is nothing else to type.
+
+| When | What happens |
+|---|---|
+| You ask for something, and it could sensibly mean two things | Claude shows you both results and asks which you want, before writing the code. If nothing is open, it just starts |
+| Claude finishes a turn | What you ruled is checked. If the code goes against it, Claude carries on until it does not |
+| Claude makes a commit | It is checked in the background. If something needs work, Claude is told what, fixes it and commits again. If not, you are not disturbed |
+| The commit has to be seen running | The app is started, old version and new, and every page is opened on both. Where that is not enough, Claude writes a case with Exhibit, and the case is kept |
+| A pull request is opened or changed | GitHub judges it, compares it with the others, and sets one `seaworthy` status |
+| A new vulnerability is published | A daily scan opens an issue |
+
+**It asks before it switches on.** Checking runs your project's own code, so in each repository Claude first offers it once, in a sentence. If you say yes, it adds `seaworthy.json` and the workflows, and that file is what turns the checking on. If you say no, it does not ask again.
+
+**What is still yours:**
+
+- Your answer, when a task could mean two things.
+- Claude Code asks your permission before it runs a command it has not run before, and that includes these. You can choose to always allow `seaworthy`.
+- Merging. Nothing here ever does it.
+- In GitHub's settings, once for each repository: require the `seaworthy` status, and add a `SEAWORTHY_TOOLS_TOKEN` secret while any [part it is built from](#what-it-is-built-from) is private. `seaworthy init` lists exactly what is needed, and Claude passes that on.
+
+**It knows when to stop.** Only commits made in your session, under your name, are checked. Somebody else's branch is left alone. Claude is sent back three times at most, and is then told to stop and explain to you what is left. The check runs at low priority and takes as long as your tests do, several times over; if you commit again meanwhile, the older one is dropped. Setting `SEAWORTHY_AUTO=off` stops the background check.
+
+The plugin needs [Go](https://go.dev/dl) 1.22+ and Node 22.5+. It builds itself the first time, which takes about half a minute, and brings [Exhibit](https://github.com/20041540MichaelKelly/exhibit) with it. If you had installed Exhibit on its own, remove that copy: `/plugin uninstall exhibit@exhibit`.
+
 ## Precedent: decide it before it is written
 
 "Don't show a household the same ad more than 3 times a day." It has had three by 23:50, and there is a new request at 00:10. Is that a new day? The task does not say, so whoever writes the code guesses, and the tests agree with the guess.
@@ -69,14 +101,9 @@ Where they agree there is nothing to ask. Where they do not, a page shows you th
 - **Only a person can end one.** A new ruling can say it replaces an old one. Both stay on record, and the pull request says whose decision is being overturned. Rewriting or deleting a ruling is blocked.
 - **It needs no Jira.** Rulings are acceptance criteria that the engineer sets. They are listed with the tickets and held to in the same way, with nothing to turn on.
 
-In Claude Code:
+In Claude Code this needs no command. When Claude is running somewhere you are not, such as in the cloud or over SSH, a page there could not reach you, so it asks in the chat instead, and the ruling is marked as made there. To start it yourself, use `/seaworthy:precedent` and the task.
 
-```
-/plugin install seaworthy --marketplace 20041540MichaelKelly/seaworthy
-/seaworthy:precedent don't show a household the same ad more than 3 times a day
-```
-
-The plugin needs `seaworthy` on your path. It also stops Claude finishing, once, while a ruling is broken. Without Claude Code, write [a draft](demo/rule/cap.json) by hand or with any other agent:
+Without Claude Code, write [a draft](demo/rule/cap.json) by hand or with any other agent:
 
 ```bash
 seaworthy rule draft.json     # run both versions, ask you, write the tests (--terminal asks there instead)
@@ -115,7 +142,7 @@ Seaworthy works out what sort of change a pull request is from its files, what i
 
 | Kind | Always | And also |
 |---|---|---|
-| Frontend | security, tests, effects | Someone has opened it: a case that looks at the page, or a run by hand |
+| Frontend | security, tests, effects | It has been opened: by going round the app, by a case that looks at the page, or by hand |
 | Backend or data | security, tests, effects | If it raises a risky question, such as doing something twice at once or taking a check away, a case that answers it on a running server |
 | Full stack | security, tests, effects | Both. A case that uses the page with the real server behind it covers the two together |
 | Infrastructure | security, tests, effects | Kubernetes files are checked against your versions, and are **not proven** until you say which those are. A Dockerfile or Terraform is listed as not checked, next to the decision, unless a case runs a tool such as `terraform validate` on it |
@@ -125,11 +152,20 @@ Seaworthy works out what sort of change a pull request is from its files, what i
 
 ## Trial: the old version against the new
 
-A case is a small file in `.exhibit/cases/` that says what was wrong, or missing, and how to measure it. [Exhibit](https://github.com/20041540MichaelKelly/exhibit) starts the old version and the new, runs the same check on both, and keeps the evidence. It counts only if the old version is **wrong in the way described** and the new one is right. `/exhibit:prove-fix` in Claude Code writes one for you.
+A case is a small file in `.exhibit/cases/` that says what was wrong, or missing, and how to measure it. [Exhibit](https://github.com/20041540MichaelKelly/exhibit) starts the old version and the new, runs the same check on both, and keeps the evidence. It counts only if the old version is **wrong in the way described** and the new one is right. Claude Code writes them for you, with Exhibit's `prove-fix` skill.
+
+- **With no case at all, it still looks.** Say once how the app starts, in `.exhibit/app.json`:
+
+  ```json
+  { "serve": { "command": "npm start" } }
+  ```
+
+  The command has to listen on `$PORT`. Every change is then opened on the old and the new version, page by page, on a phone and a desktop. A button that can no longer be pressed, a page that no longer opens or a request that newly fails stops the change. What was already wrong before it does not. A case that starts the app is enough too, once it is merged.
 
 - **It counts for the ticket.** Give a check `"criterion": "ADS-41.2"` and that criterion is shown, with no Jira edit and no unit test needed.
 - **What was fixed stays fixed.** Once merged, a case is run against every later change that could affect it, as it stands on the base branch. A tidy-up that undoes a fix is told which one.
 - **It asks before it is asked.** With no case, you get the two or three questions this code usually gets wrong, by file and line.
+- **A case can be retired.** Give it `"retired": "why"` and it is no longer run. The pull request that does so says so.
 - **It is run safely.** Not at all if the security check finds the code hostile. No credentials are passed on, a case may not point it at a live site, and it is always this pull request's two versions that are compared, whatever the case says.
 
 `plan` and `check` keep each run, with a page showing both versions side by side. Passwords and keys are taken out of the text but **not out of pictures**: use Exhibit's `mask` for private data. Checks on a page need Chrome, which GitHub's own runners have. The workflow keeps the evidence for 14 days, for anyone who can read the repository's workflow runs.
@@ -237,7 +273,7 @@ go build -o seaworthy ./cmd/seaworthy
 demo/run.sh
 ```
 
-It took about two and a half minutes on two cores. The parts it is built from are fetched the first time they are needed. Three of them, Watertight, Exhibit and Shipshape, are in private repositories for now, so this needs git access to them. Package data in the demo is a saved copy, so the result is the same every time.
+It takes about three minutes on two cores. The parts it is built from are fetched the first time they are needed. Three of them, Watertight, Exhibit and Shipshape, are in private repositories for now, so this needs git access to them. Package data in the demo is a saved copy, so the result is the same every time.
 
 On your own repository, run `seaworthy plan` from the checkout. It judges every local branch, works in a scratch clone and leaves yours alone.
 
@@ -250,7 +286,7 @@ seaworthy check             # the branch you are on, once it is fixed
 seaworthy rulings           # what has been ruled here, and whether your code keeps it
 ```
 
-**Only what moved is run again.** On a two-core machine, the demo's seventeen branches took 2 min 29 s the first time and 43 s when one of them had changed. The answer is the same each time.
+**Only what moved is run again.** On a two-core machine, the demo's seventeen branches took just over 3 minutes the first time and 48 seconds when one of them had changed. The answer is the same each time.
 
 - An old answer is used only if everything behind it is the same: both commits, the policy, the ticket, the installed packages, the tools and the day. `--fresh` runs everything.
 - **Security is asked again every time.** A vulnerability can be published while your code stands still.
@@ -267,13 +303,15 @@ The page, the plan and the evidence are kept outside your repository, and `plan`
 seaworthy init --kubernetes 1.35:1.36 --tickets ADS
 ```
 
+Claude Code runs this for you when you say yes to its offer. The two options are only for what it cannot guess.
+
 This adds `seaworthy.json` and three workflows. One judges each pull request on its own. One scans everything in use every day. The third compares the open pull requests and sets a single `seaworthy` status: green to merge, pending while it waits for another, red when it needs a fix. Require that status in branch protection.
 
 At a company, copy this repository into your organisation and pass `--from YOUR-ORG/seaworthy@COMMIT`. For acceptance criteria, set the variables `JIRA_BASE_URL` and `JIRA_EMAIL` and the secret `JIRA_API_TOKEN`; the token is only given to jobs that never run pull request code. If any tool stays in a private repository, add a read-only token as the `SEAWORTHY_TOOLS_TOKEN` secret. Everything runs on your own runners. Two things go outside: package names and versions are looked up on the npm, PyPI and OSV services, and tickets are read from your Jira.
 
 For one page across many repositories, collect their `plan.json` files and run `seaworthy board */plan.json`.
 
-> **Status:** the workflows are new and have not yet run on a live pull request, the Jira reader and the OSV lookup have been tested against stand-in servers, not the real ones, `seaworthy init` has not been tried since it was simplified, and the Claude Code plugin has been checked but not yet used in a live session. Try them on one quiet repository first, without requiring the status.
+> **Status:** the plugin has been run in real Claude Code sessions with a stand-in for the model, which shows that everything fires, is delivered and stops when it should. How well Claude judges what is worth asking has not been measured there. The action is run on GitHub for each pull request to this repository, on a small project. The workflows that `init` writes have not yet run on a live pull request, and the Jira reader and the OSV lookup have been tested against stand-in servers, not the real ones. Try it on one quiet repository first, without requiring the status.
 
 ## Policy
 
@@ -303,9 +341,11 @@ Everything has a default, so an empty file, or none, is already strict. Say only
 - A check that cannot finish is "not proven", never a pass.
 - The order was tested as a sequence. If you merge in another order, plan again.
 - A ruling covers the one input it was made on. It shows which reading you meant, not that every case is right.
-- Seaworthy cannot tell whether an agent asked the right questions, or answered the page itself. The skill tells it not to, and the ruling carries your git name either way, so read `.precedent/` in review.
+- Seaworthy cannot tell whether an agent asked the right questions, or answered the page itself. The skill tells it not to, and the ruling carries your git name either way, so read `.precedent/` in review. One marked `"asked": "in the chat"` rests on Claude having passed your answer on.
+- Going round the app opens pages as they first load. It does not fill anything in, and it does not know what is right, only what got worse.
+- The background check sees commits. Work that is not committed is held to your rulings and nothing else.
 - Cases are run on each pull request alone. They are not run again on the merged order.
-- Exploratory testing needs Claude Code and a person, so Seaworthy reads the findings rather than starting a run. If something on screen changed and nobody opened it, the report says so.
+- Exploring by hand needs Claude Code and a person, so Seaworthy reads the findings rather than starting a run. If something on screen changed and nothing opened it, the report says so.
 - A function moved to another file, rather than renamed, usually comes out as "cannot tell". Re-export it from the old place for that one pull request.
 - `plan` runs code from open pull requests, with credentials blanked in the environment. That is not a sandbox: use throwaway runners. Pull requests from forks are left out of the plan.
 
@@ -316,7 +356,6 @@ Everything has a default, so an empty file, or none, is already strict. Say only
 | [Shipshape Customs](https://github.com/20041540MichaelKelly/shipshape-customs) | security: where each package comes from | MIT |
 | Watertight | tests, and what a browser saw | MIT |
 | [Exhibit](https://github.com/20041540MichaelKelly/exhibit) | trial: the old version against the new | MIT |
-| [Edgehound](https://github.com/20041540MichaelKelly/edgehound) | trial, when someone explores by hand | MIT |
 | [Shipshape](https://github.com/20041540MichaelKelly/shipshape) | cluster | AGPL-3.0 |
 | [Clash](https://github.com/20041540MichaelKelly/Clash) | together: what each pair does to the other | MIT |
 | [ctx-holder](https://github.com/20041540MichaelKelly/ctx-holder) | the code to read in a brief | MIT |

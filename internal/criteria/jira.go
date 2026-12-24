@@ -22,7 +22,7 @@ type Jira struct {
 	HTTP               *http.Client
 }
 
-// FromEnv uses the same variables as Edgehound: JIRA_BASE_URL, JIRA_EMAIL and
+// FromEnv uses the same variables as Exhibit: JIRA_BASE_URL, JIRA_EMAIL and
 // JIRA_API_TOKEN. Without an email the token is sent as a bearer token, which
 // is what Jira Data Center expects.
 func FromEnv() (*Jira, error) {

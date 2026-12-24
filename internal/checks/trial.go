@@ -53,7 +53,19 @@ type exhibitRun struct {
 			OK, Gap     bool
 		}
 	}
-	Conclusion struct{ Verdict string }
+	Sweep *struct { // what it saw going round the rest of the app
+		Plan  struct{ Meant []string }
+		Left  int
+		Views []struct {
+			Path     string
+			Changed  int
+			Problems []struct{ Kind, When string }
+		}
+	}
+	Conclusion struct {
+		Verdict        string
+		Blockers, Gaps []string
+	}
 }
 
 func trial(e *evidence) model.Check {
@@ -90,7 +102,7 @@ func trial(e *evidence) model.Check {
 	}
 
 	fresh, kept, touched := e.cases()
-	lost := 0
+	lost, round := 0, false
 	for _, f := range touched {
 		out.Findings = append(out.Findings, model.Finding{Rule: "case-edited", Level: model.Warn, File: f, Title: "It edits or removes a case that keeps an earlier fix fixed",
 			Detail: "The case was run here as it was before this change. From now on the new version would be used, if there is one.", Fix: "Check that it still asks for as much."})
@@ -102,8 +114,22 @@ func trial(e *evidence) model.Check {
 			continue
 		}
 		say = append(say, e.settle(&out, r, false, f, &tried.screen, &tried.server))
+		round = round || r.Sweep != nil
 		if dir != "" {
 			out.Evidence = append(out.Evidence, dir)
+		}
+	}
+	// Nobody has to ask for this one: if it is known how to start the app, go round all of it.
+	if app := e.app(kept); k.Runs() && !round && app != nil {
+		r, dir, err := e.lookRound(app)
+		if err != nil {
+			out.Findings = append(out.Findings, model.Finding{Rule: "not-started", Level: model.Warn, File: appFile, Title: "The app could not be started to look round it", Detail: upper(err.Error()) + ".",
+				Fix: "Put the command that starts it in " + appFile + ". It has to listen on $PORT."})
+		} else {
+			say = append(say, e.settle(&out, r, false, "", &tried.screen, &tried.server))
+			if dir != "" {
+				out.Evidence = append(out.Evidence, dir)
+			}
 		}
 	}
 	if k.Runs() && len(kept) > 0 {
@@ -183,7 +209,9 @@ func (e *evidence) cases() (fresh, kept, touched []string) {
 	for _, f := range strings.Split(list, "\x00") {
 		if caseFile.MatchString(f) {
 			was[f] = true
-			kept = append(kept, f)
+			if b, _ := e.Repo.Show(e.Base, f); !retired(b) {
+				kept = append(kept, f)
+			}
 		}
 	}
 	for _, f := range e.files {
@@ -199,14 +227,83 @@ func (e *evidence) cases() (fresh, kept, touched []string) {
 	return
 }
 
+// retired says whether someone has written down that a case no longer applies.
+func retired(b []byte) bool {
+	var c struct{ Retired any }
+	json.Unmarshal(b, &c)
+	return c.Retired != nil && c.Retired != false
+}
+
+const (
+	appFile     = ".exhibit/app.json"
+	lookRoundID = "look-round"
+	proveFix    = "Write a case for it with Exhibit's prove-fix skill in Claude Code. It runs on the old and new versions, and is kept so that this stays right."
+)
+
+// shared is what every case may leave to app.json.
+var shared = []string{"setup", "link", "serve", "redact", "browsers", "sweep"}
+
+// near finds the app.json that a case in this folder uses: its own project's, or one above it.
+func (e *evidence) near(sha, dir string) (map[string]any, error) {
+	for ; ; dir = path.Dir(dir) {
+		if b, ok := e.Repo.Show(sha, path.Join(dir, appFile)); ok {
+			var a map[string]any
+			if err := json.Unmarshal(b, &a); err != nil {
+				return nil, fmt.Errorf("%s is not valid JSON: %w", path.Join(dir, appFile), err)
+			}
+			return a, nil
+		}
+		if dir == "." || dir == "/" {
+			return nil, nil
+		}
+	}
+}
+
+// app is how to start the app, from app.json or else from a case that does.
+func (e *evidence) app(kept []string) map[string]any {
+	from := func(c map[string]any) map[string]any {
+		if c["serve"] == nil || c["sweep"] == false {
+			return nil
+		}
+		a := map[string]any{}
+		for _, k := range shared {
+			if c[k] != nil {
+				a[k] = c[k]
+			}
+		}
+		return a
+	}
+	if a, _ := e.near(e.Head, "."); a != nil {
+		return from(a)
+	}
+	for _, f := range kept {
+		var c map[string]any
+		if b, _ := e.Repo.Show(e.Base, f); json.Unmarshal(b, &c) == nil {
+			if a := from(c); a != nil {
+				return a
+			}
+		}
+	}
+	return nil
+}
+
+// lookRound opens every page of the app, on the old version and the new.
+func (e *evidence) lookRound(c map[string]any) (exhibitRun, string, error) {
+	c["id"], c["title"] = lookRoundID, "What this change did to the rest of the app"
+	if c["sweep"] == nil {
+		c["sweep"] = true
+	}
+	lasting(c)
+	b, err := json.Marshal(c)
+	if err != nil {
+		return exhibitRun{}, "", err
+	}
+	return e.prove(lookRoundID+".json", map[string][]byte{lookRoundID + ".json": b}, c, "--runs", "1")
+}
+
 // exhibit runs one case on both versions. For an earlier fix, every check
 // becomes a guard: it was proven once, and only has to be no worse.
 func (e *evidence) exhibit(file, sha string, earlier bool) (r exhibitRun, dir string, err error) {
-	tmp, err := os.MkdirTemp(filepath.Dir(e.Repo.Dir), "trial-")
-	if err != nil {
-		return
-	}
-	defer os.RemoveAll(tmp)
 	// A case can come with scripts, so everything beside it comes along.
 	at := path.Dir(file)
 	list, err := e.Repo.Git("ls-tree", "-r", "-z", "--name-only", sha, "--", at+"/")
@@ -230,14 +327,34 @@ func (e *evidence) exhibit(file, sha string, earlier bool) (r exhibitRun, dir st
 		}
 		delete(c, v)
 	}
+	app, err := e.near(sha, at)
+	if err != nil {
+		return
+	}
+	for _, k := range shared {
+		if c[k] == nil && app[k] != nil {
+			c[k] = app[k]
+		}
+	}
+	if !earlier {
+		return e.prove(name, over, c)
+	}
+	lasting(c)
+	c["sweep"] = false // the whole app is looked round once, not once for each case
+	return e.prove(name, over, c, "--runs", fmt.Sprint(keptRuns))
+}
+
+// prove gives a case to Exhibit, with the files that sit beside it.
+func (e *evidence) prove(name string, over map[string][]byte, c map[string]any, more ...string) (r exhibitRun, dir string, err error) {
+	tmp, err := os.MkdirTemp(filepath.Dir(e.Repo.Dir), "trial-")
+	if err != nil {
+		return
+	}
+	defer os.RemoveAll(tmp)
 	if err = e.setup(c, tmp); err != nil {
 		return
 	}
-	args := []string{"prove", filepath.Join(tmp, name), "--before", e.Base, "--after", e.Head, "--out", filepath.Join(tmp, "out")}
-	if earlier {
-		lasting(c)
-		args = append(args, "--runs", fmt.Sprint(keptRuns))
-	}
+	args := append([]string{"prove", filepath.Join(tmp, name), "--before", e.Base, "--after", e.Head, "--out", filepath.Join(tmp, "out")}, more...)
 	if over[name], err = json.Marshal(c); err != nil {
 		return
 	}
@@ -359,11 +476,12 @@ type Borrow struct {
 
 // settle turns one run into findings, and says it in a few words.
 func (e *evidence) settle(out *model.Check, r exhibitRun, earlier bool, file string, screen, server *bool) string {
-	good, guards := 0, 0
+	good, guards, reruns := 0, 0, 0
 	var lost *model.Finding
 	answered := map[string]bool{}
 	for _, x := range r.Results {
 		if x.Check.ID == "seaworthy-rerun" {
+			reruns++
 			continue
 		}
 		if x.Verdict.OK && x.Check.Kind == "command" {
@@ -433,21 +551,94 @@ func (e *evidence) settle(out *model.Check, r exhibitRun, earlier bool, file str
 			open = append(open, q)
 		}
 	}
-	if len(open) > 0 {
+	if len(open) > 0 && r.Case.ID == lookRoundID {
+		*server = true // said here, so not again
+		at, _, _ := strings.Cut(open[0].Where, ":")
+		out.Findings = append(out.Findings, model.Finding{Rule: "not-tried", Level: model.Warn, File: at, Title: plural(len(open), "risky question") + " about this that nobody has answered",
+			Detail: questions(open), Fix: proveFix})
+	} else if len(open) > 0 {
 		out.Findings = append(out.Findings, model.Finding{Rule: "unanswered", Level: model.Warn, File: file, Title: "Its case leaves " + plural(len(open), "risky question") + " unanswered",
 			Detail: questions(open), Fix: "Add a check for each, or list it under notTested with the reason."})
 	}
 	for _, n := range r.Case.NotTested {
 		out.Blind = append(out.Blind, n.What+": "+n.Why)
 	}
-	bad := len(r.Results) - good - guards
+	about := around(out, r, file, screen)
+	bad := len(r.Results) - good - guards - reruns
 	switch {
+	case bad+good+guards == 0:
+		return about
 	case bad > 0:
-		return fmt.Sprintf("%d of %s did not hold up", bad, plural(len(r.Results), "check"))
+		return with(fmt.Sprintf("%d of %s did not hold up", bad, plural(len(r.Results)-reruns, "check")), about)
 	case guards == 0:
-		return plural(good, "check") + " wrong on the old code and right on the new"
+		return with(plural(good, "check")+" wrong on the old code and right on the new", about)
 	}
-	return fmt.Sprintf("%s wrong on the old code and right on the new, %s no worse", plural(good, "check"), plural(guards, "other"))
+	return with(fmt.Sprintf("%s wrong on the old code and right on the new, %s no worse", plural(good, "check"), plural(guards, "other")), about)
+}
+
+func with(a, b string) string {
+	if b == "" {
+		return a
+	}
+	return a + "; " + b
+}
+
+// around reports what went wrong on pages that no check was about. Problems
+// that were there before are not this change's fault, so they are left out.
+func around(out *model.Check, r exhibitRun, file string, screen *bool) string {
+	if r.Sweep == nil {
+		return ""
+	}
+	bad := 0
+	add := func(lv model.Level, list []string) {
+		for _, b := range list {
+			if strings.HasPrefix(b, "New problem on ") {
+				bad++
+				out.Findings = append(out.Findings, model.Finding{Rule: "new-problem", Level: lv, File: file, Title: strings.TrimSuffix(b, "."), Detail: "The old version does not have it. Every page was opened on both, on a phone and a desktop."})
+			}
+		}
+	}
+	add(model.Block, r.Conclusion.Blockers)
+	add(model.Warn, r.Conclusion.Gaps)
+	opened, moved, meant := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for _, p := range r.Sweep.Plan.Meant {
+		meant[p] = true
+	}
+	for _, v := range r.Sweep.Views {
+		up := true
+		for _, p := range v.Problems {
+			up = up && (p.Kind != "page" || p.When == "gone")
+		}
+		if up {
+			opened[v.Path] = true
+		}
+		if v.Changed > 0 && !meant[v.Path] {
+			moved[v.Path] = true
+		}
+	}
+	if len(opened) == 0 {
+		return ""
+	}
+	if screen != nil {
+		*screen = true
+	}
+	if r.Sweep.Left > 0 {
+		out.Blind = append(out.Blind, plural(r.Sweep.Left, "more page")+" of the app")
+	}
+	s := plural(len(opened), "page") + " opened on the old and new versions"
+	if len(moved) > 0 {
+		var ps []string
+		for p := range moved {
+			ps = append(ps, p)
+		}
+		sort.Strings(ps)
+		out.Blind = append(out.Blind, "Whether "+strings.Join(ps, ", ")+" was meant to look different. The pictures are with the evidence")
+		s += fmt.Sprintf(", %d looking different", len(moved))
+	}
+	if bad == 0 {
+		return s + ", nothing broken"
+	}
+	return s + ", " + plural(bad, "new problem")
 }
 
 func questions(es []edge) string {
@@ -471,7 +662,7 @@ func (e *evidence) owed(k kind.Kind, screen, server bool) (model.Finding, bool) 
 		if err != nil || ran.Code != 0 {
 			es = nil
 			if !screen {
-				return model.Finding{Rule: "not-tried", Level: model.Warn, Title: "Nobody has tried this running", Detail: "It changes " + k.Say() + ". What could go wrong could not be listed.", Fix: "Run /exhibit:prove-fix in Claude Code."}, true
+				return model.Finding{Rule: "not-tried", Level: model.Warn, Title: "Nobody has tried this running", Detail: "It changes " + k.Say() + ". What could go wrong could not be listed.", Fix: proveFix}, true
 			}
 		}
 	}
@@ -485,7 +676,7 @@ func (e *evidence) owed(k kind.Kind, screen, server bool) (model.Finding, bool) 
 		return model.Finding{}, false
 	}
 	f := model.Finding{Rule: "not-tried", Level: model.Warn, Title: "This is a " + k.Name() + " change and nobody has tried it running",
-		Fix: "Run /exhibit:prove-fix in Claude Code. It writes a case, runs it on the old and new versions, and keeps it so that this stays fixed."}
+		Fix: proveFix}
 	var d []string
 	if screen {
 		fs := append([]string(nil), k.Files[kind.Screen]...)
@@ -501,7 +692,7 @@ func (e *evidence) owed(k kind.Kind, screen, server bool) (model.Finding, bool) 
 }
 
 // brought reads a run someone made on their own machine: Exhibit's evidence, or
-// an exploratory run from Edgehound.
+// notes someone wrote up after exploring by hand.
 func (e *evidence) brought() (*exhibitRun, []model.Finding, error) {
 	if _, err := os.Stat(filepath.Join(e.QA, "results.json")); err != nil {
 		fs, err := explored(e.QA)

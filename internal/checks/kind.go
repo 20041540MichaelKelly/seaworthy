@@ -10,6 +10,7 @@ import (
 	"github.com/20041540MichaelKelly/seaworthy/internal/effects"
 	"github.com/20041540MichaelKelly/seaworthy/internal/kind"
 	"github.com/20041540MichaelKelly/seaworthy/internal/model"
+	"github.com/20041540MichaelKelly/seaworthy/internal/policy"
 )
 
 // kind works out what sort of change this is, once. Code that nothing about it
@@ -25,7 +26,7 @@ func (e *evidence) kind() kind.Kind {
 		if !ok {
 			b, _ = e.Repo.Show(e.Base, f)
 		}
-		if caseFile.MatchString(f) || strings.Contains("/"+f, "/.exhibit/") {
+		if f == policy.File || strings.Contains("/"+f, "/.exhibit/") { // how it is checked, not what it does
 			k.Files[kind.Tests] = append(k.Files[kind.Tests], f)
 			continue
 		}
