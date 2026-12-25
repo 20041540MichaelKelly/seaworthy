@@ -1,8 +1,8 @@
 {
   "clash": {"repo": "https://github.com/20041540MichaelKelly/Clash", "commit": "4d93c6e47b9b26b84695a0bebd5b89a76d7c3db4", "build": "./cmd/clash", "licence": "MIT"},
-  "customs": {"repo": "https://github.com/20041540MichaelKelly/shipshape-customs", "commit": "b67fdaebaacefd79032ae7e7dbc96fd9f7c84a87", "build": "./cmd/customs", "licence": "MIT"},
+  "customs": {"repo": "https://github.com/20041540MichaelKelly/shipshape-customs", "commit": "fcdd1536666726d0427dc73b258ca92fd2e181dc", "build": "./cmd/customs", "licence": "MIT"},
   "exhibit": {"repo": "https://github.com/20041540MichaelKelly/exhibit", "commit": "f594c60c55e2f497a158f934e25282b9a0296fe9", "script": "src/cli.mjs", "package": "playwright-core@1.63.0", "licence": "MIT"},
   "shipshape": {"repo": "https://github.com/20041540MichaelKelly/shipshape", "commit": "c37cffce790bf953375794d4009e89a404547280", "build": "./cmd/shipshape", "licence": "AGPL-3.0"},
-  "watertight": {"repo": "https://github.com/20041540MichaelKelly/watertight", "commit": "517e4940b47e0ea32c769a2eb48c2e2b66f664d1", "script": "src/cli.mjs", "licence": "MIT"},
+  "watertight": {"repo": "https://github.com/20041540MichaelKelly/watertight", "commit": "490bddfc60f9fb0d246168e2f41c035b3666c6ca", "script": "src/cli.mjs", "licence": "MIT"},
   "ctx-holder": {"repo": "https://github.com/20041540MichaelKelly/ctx-holder", "commit": "d8be480eae07383f101577dd86ed8acb0417ce06", "script": "src/cli.mjs", "licence": "MIT"}
 }
