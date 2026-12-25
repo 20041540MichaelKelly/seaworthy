@@ -73,3 +73,12 @@ func TestATestBehindALinterStillRuns(t *testing.T) {
 		}
 	}
 }
+
+func TestAMissingPackageHereIsNotAFailingTest(t *testing.T) {
+	quiet(t)
+	stub(t, "WATERTIGHT", `while [ $# -gt 0 ]; do [ "$1" = --out ] && out=$2; shift; done; echo '{"verdict":"pass","gates":[{"id":"tests","title":"Tests pass","status":"pass"}]}' > "$out/report.json"`)
+	base := map[string]string{"go.mod": "module ads\n\ngo 1.22\n", "rules.go": rulesGo, "red_test.go": redTest}
+	if x := judge(t, base, map[string]string{"rules.go": rulesGo + "\nvar x = 1\n"})["tests"]; x.Status != model.Pass {
+		t.Errorf("%s %+v", x.Status, x.Findings)
+	}
+}

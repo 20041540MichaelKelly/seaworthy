@@ -8,9 +8,11 @@
 
 Every pull request can be green and `main` can still break: a test that checks nothing, a package with a known hole, a manifest the next Kubernetes release refuses to run, two people fixing the same ticket in two places. Seaworthy asks seven questions of each change, tries the merges for real, and gives one answer for the whole repository. Before the code is written, it shows you [what the task left unsaid](#precedent-decide-it-before-it-is-written), and holds the code to your answer from then on.
 
-[![Moments from the demo: a task that can be read two ways, the page that asks which was meant, seventeen pull requests judged by one command, and the one stopped for breaking that answer](docs/demo-preview.gif)](docs/demo.mp4)
+[![Moments from the demo: a task that can be read two ways, the page that asks which was meant, a covered Pay button caught 13 seconds after "Done", and a later change stopped for breaking that answer](docs/demo-preview.gif)](docs/demo.mp4)
 
-[Watch the demo](docs/demo.mp4), 3 min 12 s, narrated and captioned. Every result in it came from a real run of this version, on two made-up apps. One result, the shop button a TV remote cannot press, came from a browser test that was written up by hand.
+[Watch the demo](docs/demo.mp4), 95 seconds, narrated and captioned: one task from the first line typed to a pull request that can merge, on a made-up cinema. Claude's lines are scripted. Everything Seaworthy and GitHub do in it is real.
+
+This is the other half, seventeen open pull requests judged by one command:
 
 ```
                           security   tests      effects    trial      tickets    cluster    together
@@ -183,13 +185,22 @@ Changing `clearingPrice` also changes `invoiceCpm`, which it does not edit
 
 **This check always runs**, whether or not anyone wrote acceptance criteria. It can warn or block, but not be switched off, because nobody can declare a side effect they have not noticed.
 
-1. It finds every file that depends on the change, through relative imports, `tsconfig` paths and your own workspace packages.
+1. It finds every file that depends on the change, through relative imports, `tsconfig` paths, your own workspace packages and Go modules.
 2. It runs your existing tests on the old code and the new, with every function in those files watched. The tests exercise the code; they do not judge it. Tests that cannot notice the change are left out.
 3. The old code is run twice. Anything that differs between those two runs, such as a time or a random id, varies on its own and is ignored.
 4. It asks functions a few more questions than your tests did, using values your tests gave to a parameter of the same name. It only does this for code that works things out from its arguments, never for anything that could touch a disk, a clock or a network.
 5. It groups what moved by the edit that caused it, and lists what it could not follow.
 
-It works for JavaScript and TypeScript, and needs no setup. It has been tried with Node's own test runner, Vitest and Jest. To see what it would have said about changes you have already merged:
+It works for JavaScript, TypeScript and Go, and needs no setup. It has been tried with Node's own test runner, Vitest, Jest, Mocha, AVA and `go test`.
+
+**It finds these in real projects.** In June 2025, [a commit to spf13/cast](https://github.com/spf13/cast/commit/c6df2d8) called "chore: improve map cast functions" passed its tests and was released. Asked about that commit, this check says, among other things:
+
+```
+Changing `toMapE` also changes what 3 functions give, and it does not edit them
+    ToStringMapString("") gave map{} and now gives nil.
+```
+
+Someone else [put the empty map back](https://github.com/spf13/cast/commit/ed018f4) 39 days later. On 42 past changes to three Go projects it spoke up about 7. The other 35 moved nothing else that the tests reach. To see what it would have said about changes you have already merged:
 
 ```bash
 seaworthy effects COMMIT COMMIT ...
@@ -197,7 +208,7 @@ seaworthy effects COMMIT COMMIT ...
 
 That compares each commit with the one before it, and needs none of the other parts. It runs their code, so use it on history you trust.
 
-It sees only what your tests reach. It does not follow changes into a database, a queue, another repository, or what an upgraded package does differently, and it does not watch functions made inside other functions. Python and Go are not followed yet.
+It sees only what your tests reach. It does not follow changes into a database, a queue, another repository, or what an upgraded package does differently, and it does not watch functions made inside other functions. Python is not followed yet.
 
 ## Security
 

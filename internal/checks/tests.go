@@ -142,7 +142,9 @@ func tests(e *evidence) model.Check {
 	out := model.Check{}
 	r, rerr := e.tested()
 	var open, good []string
+	held := false // the suite passes, run where its own packages were installed
 	for _, g := range p.Gates {
+		held = held || g.ID == "tests" && g.Status == "pass"
 		if belongs(g.ID) != "tests" {
 			continue
 		}
@@ -164,7 +166,7 @@ func tests(e *evidence) model.Check {
 	}
 	found := p.findings("tests")
 	if rerr == nil {
-		found = plain(e, r, found)
+		found = plain(e, r, found, held)
 	}
 	// Changed answers are easier to judge next to what was asked for.
 	if asked, _, _ := Mentioned(e.Repo, e.Base, e.Head, e.About, e.Policy.Projects()).Claims(e.Tickets); len(asked) > 0 {
@@ -221,7 +223,7 @@ func settingsOnly(files []string) bool {
 }
 
 // plain replaces "npm test fails" with which test, and why.
-func plain(e *evidence, r runs, fs []model.Finding) []model.Finding {
+func plain(e *evidence, r runs, fs []model.Finding, held bool) []model.Finding {
 	was := map[string]string{}
 	for _, c := range r.before {
 		was[c.Name] = c.State
@@ -233,6 +235,9 @@ func plain(e *evidence, r runs, fs []model.Finding) []model.Finding {
 		} else if c.State == "fail" {
 			bad = append(bad, c)
 		}
+	}
+	if held { // so whatever stops them here is this machine's doing
+		stood = nil
 	}
 	var out []model.Finding
 	failing := false

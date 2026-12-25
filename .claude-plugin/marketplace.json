@@ -11,7 +11,7 @@
     },
     {
       "name": "exhibit",
-      "source": { "source": "github", "repo": "20041540MichaelKelly/exhibit", "sha": "4e6fbd5844f9bb7116c3e3067f2904e99a945f36" },
+      "source": { "source": "github", "repo": "20041540MichaelKelly/exhibit", "sha": "f594c60c55e2f497a158f934e25282b9a0296fe9" },
       "description": "Proves a fix by running the old version and the new one side by side. Seaworthy uses it, and installs it with itself.",
       "category": "development"
     }
