@@ -377,7 +377,9 @@ func (t *tally) report(pr *model.PR, starts bool) (string, bool) {
 			line := "- " + f.Check + ": " + f.Title + where + "."
 			for _, s := range []string{f.Detail, f.Fix} {
 				if s != "" && f.Rule != "new-problem" { // its title says it all
-					line += " " + short(s)
+					if line += " " + short(s); !strings.ContainsAny(line[len(line)-1:], ".!?") {
+						line += "."
+					}
 				}
 			}
 			o.WriteString(line + "\n")
