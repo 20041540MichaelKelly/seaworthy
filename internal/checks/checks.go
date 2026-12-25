@@ -93,9 +93,10 @@ type evidence struct {
 	proof *proof         // Watertight's report
 	moves []effects.Move // functions that answer differently now
 
-	sort     *kind.Kind      // what kind of change this is
-	commands string          // what command checks that held in a trial ran
-	tried    map[string]bool // criteria shown by running old and new side by side
+	sort      *kind.Kind      // what kind of change this is
+	libraries map[string]bool // by ending: whether nothing in the repository can be started
+	commands  string          // what command checks that held in a trial ran
+	tried     map[string]bool // criteria shown by running old and new side by side
 
 	diff      *effects.Change // the change as the effects package sees it
 	diffTests map[string][2][]byte

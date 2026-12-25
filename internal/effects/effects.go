@@ -515,6 +515,9 @@ func (c *Change) Unseen(before, after *Record) []string {
 		back[n] = o
 	}
 	for f, names := range c.touched() {
+		if shown.MatchString(f) {
+			continue
+		}
 		old := f
 		if back[f] != "" {
 			old = back[f]
@@ -529,6 +532,9 @@ func (c *Change) Unseen(before, after *Record) []string {
 	sort.Strings(out)
 	return out
 }
+
+// shown is code that explains or measures the product, and is not part of it.
+var shown = regexp.MustCompile(`(^|/)(examples?|bench(marks?)?|docs?|demos?)/`)
 
 const values, combos = 6, 64
 

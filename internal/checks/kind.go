@@ -13,6 +13,39 @@ import (
 	"github.com/20041540MichaelKelly/seaworthy/internal/policy"
 )
 
+// starts is what gives away, in each language, that a repository holds
+// something that runs, and not only code for others to use.
+var starts = map[string]string{
+	".go": `^package main$`,
+	".py": `^[[:space:]]*(from|import) (flask|django|fastapi|starlette|aiohttp|tornado|sanic|bottle|falcon|celery|uvicorn|gunicorn|grpc|boto3|sqlalchemy|psycopg2?|pymongo|redis)([. ]|$)|^if __name__ ==`,
+}
+
+var aside = regexp.MustCompile(`(^|/)([._]?examples?|testdata|tests?|docs?|tools?|scripts?|hack|internal/tools|generator|gen|bench(marks?)?|vendor)/|_test\.go$|(^|/)(test_[^/]*|conftest|setup|noxfile)\.py$`)
+
+// library says whether a file belongs to a repository that nothing can start:
+// there is no server to try, only functions to call.
+func (e *evidence) library(f string) bool {
+	ext := path.Ext(f)
+	if starts[ext] == "" {
+		return false
+	}
+	if e.libraries == nil {
+		e.libraries = map[string]bool{}
+	}
+	is, known := e.libraries[ext]
+	if !known {
+		is = true
+		out, _ := e.Repo.Git("grep", "-l", "-z", "-E", "-e", starts[ext], e.Head, "--", "*"+ext)
+		for _, p := range strings.Split(out, "\x00") {
+			if p = strings.TrimPrefix(p, e.Head+":"); p != "" && !aside.MatchString(p) {
+				is = false
+			}
+		}
+		e.libraries[ext] = is
+	}
+	return is
+}
+
 // kind works out what sort of change this is, once. Code that nothing about it
 // can place, such as a pricing helper, is placed by what uses it.
 func (e *evidence) kind() kind.Kind {
@@ -31,6 +64,9 @@ func (e *evidence) kind() kind.Kind {
 			continue
 		}
 		a := kind.File(f, string(b), testFile.MatchString(f))
+		if a == kind.Server && e.library(f) {
+			a = kind.Shared
+		}
 		k.Files[a] = append(k.Files[a], f)
 	}
 	if len(k.Files[kind.Shared]) == 0 {
@@ -45,7 +81,7 @@ func (e *evidence) kind() kind.Kind {
 		if !effects.Code(f) || testFile.MatchString(f) {
 			continue
 		}
-		if a := kind.File(f, c.New.Read(f), false); (a == kind.Screen || a == kind.Server) && k.Reach[a] == "" {
+		if a := kind.File(f, c.New.Read(f), false); (a == kind.Screen || a == kind.Server && !e.library(f)) && k.Reach[a] == "" {
 			k.Reach[a] = f
 		}
 	}

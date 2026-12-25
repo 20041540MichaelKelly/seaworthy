@@ -3,6 +3,7 @@
 package checks
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -416,6 +417,7 @@ func (e *evidence) compare(c *effects.Change, files [][2]string, tests map[strin
 		return nil, nil, nil, errUnreached
 	}
 	prepared := map[*side]bool{}
+	loose := false
 	var run func(s *side) (*effects.Record, error)
 	run = func(s *side) (*effects.Record, error) {
 		if !prepared[s] {
@@ -424,7 +426,7 @@ func (e *evidence) compare(c *effects.Change, files [][2]string, tests map[strin
 				return nil, err
 			}
 		}
-		res, err := gitx.Run(s.wt.Dir, e.limit(), []string{"CI=true", goFlags()}, "sh", "-c", cmd)
+		res, err := gitx.Run(s.wt.Dir, e.limit(), []string{"CI=true", goFlags(), "PATH=" + filepath.Join(s.wt.Dir, "node_modules", ".bin") + string(os.PathListSeparator) + os.Getenv("PATH")}, "sh", "-c", cmd)
 		if err != nil {
 			return nil, err
 		}
@@ -441,6 +443,16 @@ func (e *evidence) compare(c *effects.Change, files [][2]string, tests map[strin
 				r.Add(rest)
 			}
 			return r, err
+		}
+		if err == nil && len(r.Loaded) == 0 && !loose {
+			// "lint && test" stops at the lint, which has a lot to say about code being watched.
+			loose = true
+			if b, ok := e.Repo.Show(e.Base, "package.json"); ok {
+				if parts := apartFrom(cmd, b); parts != "" {
+					cmd = parts
+					return run(s)
+				}
+			}
 		}
 		if err == nil && len(r.Loaded) == 0 {
 			err = fmt.Errorf("nothing could be watched while the tests ran (they ended with code %d: %s)", res.Code, tail(res.Err+res.Out))
@@ -503,6 +515,18 @@ func (e *evidence) compare(c *effects.Change, files [][2]string, tests map[strin
 		}
 	}
 	return before, after, c.Compare(before, again, after), nil
+}
+
+var npmTest = regexp.MustCompile(`^(CI=\S+ )?(npm|pnpm|yarn)( run)?( -s| --silent)? (test|t)$`)
+
+// apartFrom takes a package's test script to pieces, so that one failing does
+// not keep the next from running. It returns nothing if there is only one.
+func apartFrom(cmd string, pkg []byte) string {
+	var p struct{ Scripts map[string]string }
+	if !npmTest.MatchString(strings.TrimSpace(cmd)) || json.Unmarshal(pkg, &p) != nil || !strings.Contains(p.Scripts["test"], "&&") {
+		return ""
+	}
+	return strings.ReplaceAll(p.Scripts["test"], "&&", ";")
 }
 
 // goFlags makes Go run every test again, and leaves out go vet, which would
