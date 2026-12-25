@@ -39,6 +39,8 @@ def _start():
             out[0].write(json.dumps(line) + "\n")
             out[0].flush()
 
+    put({"on": 1})  # so that hearing nothing means that nothing was called
+
     def digest(s):
         return base64.b64encode(hashlib.sha1(s.encode("utf-8", "surrogatepass")).digest())[:16].decode()
 

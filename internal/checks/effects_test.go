@@ -386,6 +386,18 @@ func TestEffectsInPythonAskMore(t *testing.T) {
 	}
 }
 
+func TestEffectsInPythonSayWhenNoTestGetsThere(t *testing.T) {
+	needPytest(t)
+	base := map[string]string{"tools/run.py": "import os\nimport sys\n\n\ndef main():\n    return 1\n"}
+	for f, s := range pyShop {
+		base[f] = s
+	}
+	x := look(t, base, map[string]string{"tools/run.py": strings.Replace(base["tools/run.py"], "return 1", "return 2", 1), "test/test_shop.py": pyShop["test/test_shop.py"] + "\n\ndef test_more():\n    pass\n"})
+	if x.Summary != errUnreached.Error() || !x.Final {
+		t.Errorf("%s", text(x))
+	}
+}
+
 func TestEffectsDoNotWaitForATestThatNeverEnds(t *testing.T) {
 	needPytest(t)
 	// The old code never answers -1. The change mends that, and brings a test for it.

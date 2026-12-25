@@ -181,6 +181,7 @@ func TestVulnerabilities(t *testing.T) {
 		"upgraded but not cured":      {x("x", "1.0.0"), x("x", "1.1.0"), "pass", "1 already here", nil},
 		"cured":                       {x("x", "1.0.0"), x("x", "1.2.0"), "pass", "gets rid of CVE-1", nil},
 		"database down":               {"", x("x", "1.0.0"), "unknown vulnerabilities-unread", "", list{"down": {{}}}},
+		"down, but only removals":     {x("x", "1.0.0") + x("ok", "1.0.0"), x("ok", "1.0.0"), "pass", "", list{"down": {{}}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cs := judge(t, mod(c.before), mod(c.after), func(o *Context) {

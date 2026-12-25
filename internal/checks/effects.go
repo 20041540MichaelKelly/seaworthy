@@ -85,6 +85,9 @@ func sideEffects(e *evidence) model.Check {
 	}
 	before, after, moves, err := e.compare(c, files, tests)
 	if err != nil {
+		if errors.Is(err, errUnreached) {
+			err = errUnreached // on whichever side it was found
+		}
 		out.Status, out.Summary, out.Final = model.Unknown, err.Error(), errors.Is(err, errUnreached)
 		return out
 	}
@@ -510,6 +513,9 @@ func (e *evidence) compare(c *effects.Change, files [][2]string, tests map[strin
 					return run(s)
 				}
 			}
+		}
+		if err == nil && len(r.Loaded) == 0 && r.On && res.Code == 0 {
+			return nil, errUnreached
 		}
 		if err == nil && len(r.Loaded) == 0 {
 			err = fmt.Errorf("nothing could be watched while the tests ran (they ended with code %d: %s)", res.Code, tail(res.Err+res.Out))

@@ -333,8 +333,8 @@ func usesPy(name string) *regexp.Regexp {
 }
 
 var (
-	pyImport = regexp.MustCompile(`^import\s+(.+)$`)
-	pyFrom   = regexp.MustCompile(`^from\s+(\.*)\s*([\w.]*)\s+import\s+(.+)$`)
+	pyImport = regexp.MustCompile(`^(?:lazy\s+)?import\s+(.+)$`)
+	pyFrom   = regexp.MustCompile(`^(?:lazy\s+)?from\s+(\.*)\s*([\w.]*)\s+import\s+(.+)$`)
 )
 
 // pyEdges links each Python file to the ones it imports, and a test to the

@@ -96,6 +96,7 @@ type Record struct {
 	Loaded map[string]bool             // files the tests loaded
 	Funcs  map[string]Func             // by file and name
 	Calls  map[string]map[string]*Seen // function, then what it was given
+	On     bool                        // the recorder ran and says so, whether or not it heard anything
 	Tests  map[string]bool             // tests that call something the change touches, for runners that say which is running
 }
 
@@ -117,7 +118,7 @@ func key(file, name string) string { return file + "\x00" + name }
 
 // Read collects what a run wrote, and clears it for the next.
 func Read(dir string) (*Record, error) {
-	r := &Record{map[string]bool{}, map[string]Func{}, map[string]map[string]*Seen{}, map[string]bool{}}
+	r := &Record{Loaded: map[string]bool{}, Funcs: map[string]Func{}, Calls: map[string]map[string]*Seen{}, Tests: map[string]bool{}}
 	fs, err := filepath.Glob(filepath.Join(dir, "out-*.jsonl"))
 	if err != nil {
 		return nil, err
@@ -131,7 +132,7 @@ func Read(dir string) (*Record, error) {
 		sc.Buffer(nil, 8<<20)
 		for sc.Scan() {
 			var l struct {
-				L, D                int
+				L, D, On            int
 				F, N, K, A, J, O, R string
 				T                   string
 				P                   []string
@@ -142,6 +143,8 @@ func Read(dir string) (*Record, error) {
 			}
 			k := key(l.F, l.N)
 			switch {
+			case l.On == 1:
+				r.On = true
 			case l.T != "":
 				r.Tests[l.T] = true
 			case l.L == 1:
@@ -175,6 +178,7 @@ func (r *Record) Add(o *Record) {
 	for f := range o.Loaded {
 		r.Loaded[f] = true
 	}
+	r.On = r.On || o.On
 	for t := range o.Tests {
 		r.Tests[t] = true
 	}
