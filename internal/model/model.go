@@ -5,6 +5,7 @@ package model
 
 import (
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -173,6 +174,18 @@ func (p *PR) Settle() {
 	}
 }
 
+// weight puts a decision that no longer holds before a broken test, and a
+// broken test before one that could be stricter.
+func (f Finding) weight() int {
+	switch {
+	case f.Rule == "promise-broken" || f.Rule == "criterion-fails" || f.Rule == "edits-rules" || strings.HasPrefix(f.Rule, "ruling-") || f.Check == "security":
+		return 0
+	case f.Rule == "mutation" || f.Rule == "failtopass" || f.Rule == "integrity":
+		return 2
+	}
+	return 1
+}
+
 // Problems lists findings that count, most serious first.
 func (p *PR) Problems(l Level) []Finding {
 	var out []Finding
@@ -190,6 +203,7 @@ func (p *PR) Problems(l Level) []Finding {
 			}
 		}
 	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].weight() < out[j].weight() })
 	return out
 }
 

@@ -301,6 +301,11 @@ func Verdict(p *model.PR) string {
 	if n := len(p.Problems(model.Open)); n > 0 {
 		return "Not proven: something could not be settled either way."
 	}
+	for _, f := range p.Problems(model.Warn) {
+		if f.Rule == "failed-before" {
+			return "Not proven: tests that were already failing stand in the way."
+		}
+	}
 	return "Not proven: a check could not finish."
 }
 

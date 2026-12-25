@@ -24,6 +24,8 @@ type Tree struct {
 	pkgs  map[string]string   // workspace package name to directory
 	alias []alias
 	text  map[string]string
+	mods  []module // Go modules, deepest first
+	parts map[string]map[string]decl
 }
 
 type alias struct{ under, prefix, suffix, target string }
@@ -34,6 +36,9 @@ var (
 	skipped  = regexp.MustCompile(`(^|/)(node_modules|dist|build|out|coverage|\.next|\.git|vendor)/|(^|/)[^/]*\.config\.[^/]+$|\.min\.js$`)
 	runnable = regexp.MustCompile(`\.(test|spec)\.[cm]?[jt]sx?$`)
 	testish  = regexp.MustCompile(`(^|/)(__tests__|__mocks__|__fixtures__|tests?|e2e|cypress|fixtures)/`)
+	// Runners such as Mocha, AVA and Node's own also go by the folder, or by the name test.js.
+	placed   = regexp.MustCompile(`(^|/)(__tests__|tests?|specs?)/[^/]+\.[cm]?[jt]sx?$|(^|/)tests?\.[cm]?[jt]sx?$|(^|/)test-[^/]+\.[cm]?[jt]sx?$|[^/][-_]test\.[cm]?[jt]sx?$`)
+	support  = regexp.MustCompile(`(?i)(^|/)(support|helpers?|utils?|setup|fixtures?|env|common|data)(/|\.[cm]?[jt]sx?$)|(^|/)_[^/]*$`)
 	imported = regexp.MustCompile(`(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)['"]([^'"\n]+)['"]`)
 	comments = regexp.MustCompile(`(?s)/\*.*?\*/|(?m)(^|[\s;{}(,])//[^\n]*`)
 	exts     = []string{"", ".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs", ".json", "/index.ts", "/index.tsx", "/index.js", "/index.jsx", "/index.mts", "/index.mjs"}
@@ -41,13 +46,20 @@ var (
 
 // Code reports whether a path is source this package can follow.
 func Code(p string) bool {
-	return source.MatchString(p) && !declared.MatchString(p) && !skipped.MatchString(p)
+	return codeGo(p) || source.MatchString(p) && !declared.MatchString(p) && !skipped.MatchString(p)
 }
 
 // Test reports whether a path is a test a runner would pick up.
-func Test(p string) bool { return runnable.MatchString(p) }
+func Test(p string) bool {
+	return runnable.MatchString(p) || strings.HasSuffix(p, "_test.go") || placed.MatchString(p) && !support.MatchString(p) && !declared.MatchString(p)
+}
 
-func watched(p string) bool { return Code(p) && !Test(p) && !testish.MatchString(p) }
+func watched(p string) bool {
+	if isGo(p) {
+		return codeGo(p) && !Test(p) && !encoded.MatchString(p)
+	}
+	return Code(p) && !Test(p) && !testish.MatchString(p)
+}
 
 func (t *Tree) get(p string) string {
 	if s, ok := t.text[p]; ok {
@@ -67,6 +79,11 @@ func (t *Tree) load() {
 		t.set[f] = true
 	}
 	for _, f := range t.Files {
+		if path.Base(f) == "go.mod" && !goSkipped.MatchString(f) {
+			if m := modLine.FindStringSubmatch(t.get(f)); m != nil {
+				t.mods = append(t.mods, module{path.Dir(f), m[1]})
+			}
+		}
 		if skipped.MatchString(f) {
 			continue
 		}
@@ -81,8 +98,12 @@ func (t *Tree) load() {
 		}
 	}
 	sort.SliceStable(t.alias, func(i, j int) bool { return len(t.alias[i].under) > len(t.alias[j].under) })
+	sort.SliceStable(t.mods, func(i, j int) bool {
+		return strings.Count("/"+t.mods[i].dir, "/") > strings.Count("/"+t.mods[j].dir, "/") || t.mods[j].dir == "." && t.mods[i].dir != "."
+	})
+	t.goEdges()
 	for _, f := range t.Files {
-		if !Code(f) {
+		if !Code(f) || isGo(f) {
 			continue
 		}
 		for _, m := range imported.FindAllStringSubmatch(comments.ReplaceAllString(t.get(f), "$1"), -1) {
@@ -291,4 +312,126 @@ func part(text, owner, method string) string {
 }
 
 // Calculates reports whether a file's functions depend only on their arguments.
-func (t *Tree) Calculates(f string) bool { t.load(); return t.calculates(f, map[string]bool{}) }
+func (t *Tree) Calculates(f string) bool {
+	t.load()
+	if isGo(f) {
+		return t.calculatesGo(path.Dir(f), map[string]bool{})
+	}
+	return t.calculates(f, map[string]bool{})
+}
+
+// decls lists a file's top-level declarations.
+func (t *Tree) decls(f string) map[string]decl {
+	text := t.get(f)
+	if d, ok := t.parts[f]; ok {
+		return d
+	}
+	if t.parts == nil {
+		t.parts = map[string]map[string]decl{}
+	}
+	if isGo(f) {
+		t.parts[f] = splitGo(text)
+	} else {
+		t.parts[f] = split(text)
+	}
+	return t.parts[f]
+}
+
+// owner is the declaration a function belongs to. A JavaScript method is part
+// of its class. A Go method stands on its own.
+func owner(file, name string) string {
+	if isGo(file) {
+		return name
+	}
+	o, _, _ := strings.Cut(name, ".")
+	return o
+}
+
+// Bare is a file's text without its comments, or nothing if that cannot be
+// told for sure.
+func Bare(p, text string) string {
+	if isGo(p) {
+		if strings.Contains(text, "//go:") || strings.Contains(text, "+build") || strings.Contains(text, "// #") {
+			return ""
+		}
+		return bareGo(text)
+	}
+	if !source.MatchString(p) || strings.Contains(text, "@ts-") || strings.Contains(text, "webpack") || strings.Contains(text, "@__PURE__") {
+		return ""
+	}
+	var o strings.Builder
+	last := byte(0) // the last character that was not a space
+	word := ""      // and the word it ended, if any
+	for i := 0; i < len(text); {
+		c := text[i]
+		switch {
+		case strings.HasPrefix(text[i:], "//"):
+			for i < len(text) && text[i] != '\n' {
+				i++
+			}
+		case strings.HasPrefix(text[i:], "/*"):
+			j := strings.Index(text[i+2:], "*/")
+			if j < 0 {
+				return ""
+			}
+			if strings.Contains(text[i:i+2+j], "\n") {
+				o.WriteByte('\n')
+			} else {
+				o.WriteByte(' ')
+			}
+			i += j + 4
+		case c == '"' || c == '\'' || c == '`' || c == '/' && opens(last, word):
+			j, class := i+1, false
+			for ; j < len(text) && (text[j] != c || class); j++ {
+				switch {
+				case text[j] == '\\':
+					j++
+				case text[j] == '\n' && c != '`':
+					return ""
+				case c == '/' && text[j] == '[':
+					class = true
+				case c == '/' && text[j] == ']':
+					class = false
+				case c == '`' && strings.HasPrefix(text[j:], "${"): // what is inside may hold more of all this
+					return ""
+				}
+			}
+			if j >= len(text) {
+				return ""
+			}
+			o.WriteString(text[i : j+1])
+			i, last, word = j+1, c, ""
+		default:
+			o.WriteByte(c)
+			if c != ' ' && c != '\t' && c != '\n' && c != '\r' {
+				if letter(c) && i > 0 && letter(text[i-1]) {
+					word += string(c)
+				} else {
+					word = string(c)
+				}
+				last = c
+			}
+			i++
+		}
+	}
+	var lines []string
+	for _, l := range strings.Split(o.String(), "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			lines = append(lines, l)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func letter(c byte) bool {
+	return c == '_' || c == '$' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// opens says whether a slash after this starts a pattern, not a division.
+func opens(last byte, word string) bool {
+	switch word {
+	case "return", "typeof", "case", "in", "of", "void", "delete", "do", "else", "throw", "new", "instanceof", "yield", "await":
+		return true
+	}
+	return last == 0 || !letter(last) && last != ')' && last != ']' && last != '}' && last != '"' && last != '\'' && last != '`' && last != '/'
+}

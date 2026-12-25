@@ -142,7 +142,9 @@ func tests(e *evidence) model.Check {
 	out := model.Check{}
 	r, rerr := e.tested()
 	var open, good []string
+	held := false // the suite passes, run where its own packages were installed
 	for _, g := range p.Gates {
+		held = held || g.ID == "tests" && g.Status == "pass"
 		if belongs(g.ID) != "tests" {
 			continue
 		}
@@ -164,7 +166,7 @@ func tests(e *evidence) model.Check {
 	}
 	found := p.findings("tests")
 	if rerr == nil {
-		found = plain(e, r, found)
+		found = plain(e, r, found, held)
 	}
 	// Changed answers are easier to judge next to what was asked for.
 	if asked, _, _ := Mentioned(e.Repo, e.Base, e.Head, e.About, e.Policy.Projects()).Claims(e.Tickets); len(asked) > 0 {
@@ -182,6 +184,11 @@ func tests(e *evidence) model.Check {
 	for _, f := range out.Findings {
 		if f.Level == model.Block {
 			bad++
+		}
+	}
+	for _, f := range out.Findings {
+		if f.Rule == "failed-before" && bad == 0 && p.Verdict == "fail" {
+			p.Verdict, open = "inconclusive", append(open, "its tests were already failing")
 		}
 	}
 	switch {
@@ -216,25 +223,39 @@ func settingsOnly(files []string) bool {
 }
 
 // plain replaces "npm test fails" with which test, and why.
-func plain(e *evidence, r runs, fs []model.Finding) []model.Finding {
-	var out []model.Finding
-	failing := false
-	for _, f := range fs {
-		if f.Rule == "tests" && f.Level == model.Block {
-			failing = true
-			continue
-		}
-		out = append(out, f)
-	}
+func plain(e *evidence, r runs, fs []model.Finding, held bool) []model.Finding {
 	was := map[string]string{}
 	for _, c := range r.before {
 		was[c.Name] = c.State
 	}
-	ups, bad := r.upsets(), []criteria.Case{}
+	ups, bad, stood := r.upsets(), []criteria.Case{}, []string{}
 	for _, c := range r.after {
-		if c.State == "fail" {
+		if c.State == "fail" && was[c.Name] == "fail" {
+			stood = append(stood, said(c.Name))
+		} else if c.State == "fail" {
 			bad = append(bad, c)
 		}
+	}
+	if held { // so whatever stops them here is this machine's doing
+		stood = nil
+	}
+	var out []model.Finding
+	failing := false
+	for _, f := range fs {
+		// Watertight goes by the suite as a whole. With each test's own result, what is new can be told from what is old.
+		if f.Rule == "tests" && (f.Level == model.Block || len(stood) > 0) {
+			failing = failing || f.Level == model.Block || len(bad) > 0
+			continue
+		}
+		out = append(out, f)
+	}
+	if n := len(stood); n > 0 {
+		f := model.Finding{Rule: "failed-before", Level: model.Warn, Title: "This test was already failing: " + stood[0], Fix: "Nothing to do with this change. Until it is fixed, it cannot catch anything."}
+		if n > 1 {
+			f.Title, f.Detail = plural(n, "test")+" were already failing", "Such as: "+strings.Join(stood[:min(n, 3)], "; ")+"."
+			f.Fix = "Nothing to do with this change. Until they are fixed, they cannot catch anything."
+		}
+		out = append(out, f)
 	}
 	if failing {
 		n := len(out)
@@ -268,7 +289,7 @@ func plain(e *evidence, r runs, fs []model.Finding) []model.Finding {
 				}
 				out = append(out, f)
 			}
-			if len(bad) == 0 {
+			if len(bad) == 0 && len(stood) == 0 {
 				for _, f := range fs {
 					if f.Rule == "tests" {
 						out = append(out, f)

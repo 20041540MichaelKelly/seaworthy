@@ -1,0 +1,430 @@
+// Package seaworthywatch is laid into a scratch checkout while Seaworthy runs
+// its tests. It writes down what functions were given and what they gave back.
+// It changes no argument and no result, and calls no method on what it is shown.
+package seaworthywatch
+
+import (
+	"crypto/sha1"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"math"
+	"net/url"
+	"os"
+	"reflect"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unicode/utf8"
+)
+
+const (
+	dir   = @DIR@
+	root  = @ROOT@
+	nodes = 1500
+	text  = 400
+	calls = 4000
+	kept  = 400
+)
+
+type line struct {
+	L int      `json:"l,omitempty"`
+	D int      `json:"d,omitempty"`
+	F string   `json:"f"`
+	N string   `json:"n,omitempty"`
+	P []string `json:"p,omitempty"`
+	K string   `json:"k,omitempty"`
+	A string   `json:"a,omitempty"`
+	J string   `json:"j,omitempty"`
+	O string   `json:"o,omitempty"`
+	R string   `json:"r,omitempty"`
+}
+
+type tally struct {
+	n    int64
+	keys map[string]bool
+}
+
+var (
+	mu    sync.Mutex
+	file  *os.File
+	seen  = map[string]bool{}
+	funcs = map[string]*tally{}
+	kinds sync.Map
+)
+
+// put is called with mu held.
+func put(l line) {
+	if file == nil {
+		file, _ = os.CreateTemp(dir, "out-"+strconv.Itoa(os.Getpid())+"-*.jsonl")
+	}
+	if b, err := json.Marshal(l); err == nil && file != nil {
+		file.Write(append(b, '\n'))
+	}
+}
+
+func hash(s string) string {
+	b := sha1.Sum([]byte(s))
+	return base64.StdEncoding.EncodeToString(b[:])[:16]
+}
+
+func cut(s string) string {
+	if len(s) <= text {
+		return s
+	}
+	return strings.ToValidUTF8(s[:text], "") + "…"
+}
+
+// File says that a watched file is part of a program that ran.
+func File(name string) {
+	mu.Lock()
+	defer mu.Unlock()
+	put(line{L: 1, F: name})
+}
+
+func skip(...interface{}) {}
+
+// Types are what a generic function was used with.
+type Types []interface{}
+
+func (ts Types) say() string {
+	var out []string
+	for _, t := range ts {
+		out = append(out, reflect.TypeOf(t).Elem().String())
+	}
+	return "[" + strings.Join(out, ", ") + "]"
+}
+
+// Call notes what a function was given. What it returns notes what came back.
+func Call(file, name, params string, args ...interface{}) func(...interface{}) {
+	id := file + "\x00" + name
+	mu.Lock()
+	t := funcs[id]
+	if t == nil {
+		t = &tally{keys: map[string]bool{}}
+		funcs[id] = t
+		var ps []string
+		if params != "" {
+			ps = strings.Split(params, ",")
+		}
+		put(line{D: 1, F: file, N: name, P: ps})
+	}
+	mu.Unlock()
+	if atomic.AddInt64(&t.n, 1) > calls {
+		return skip
+	}
+	given, ok := list(args)
+	if !ok {
+		return skip
+	}
+	mu.Lock()
+	full := !t.keys[given] && len(t.keys) >= kept
+	if !full {
+		t.keys[given] = true
+	}
+	mu.Unlock()
+	if full {
+		return skip
+	}
+	again := plain(args)
+	note := func(got string) {
+		k, o := hash(given), hash(got)
+		mu.Lock()
+		defer mu.Unlock()
+		if s := id + "\x00" + k + "\x00" + o; !seen[s] {
+			seen[s] = true
+			put(line{F: file, N: name, K: k, A: cut(given), J: again, O: o, R: cut(got)})
+		}
+	}
+	return func(results ...interface{}) {
+		if p := recover(); p != nil {
+			if s, ok := list([]interface{}{p}); ok {
+				note("panics with " + s)
+			}
+			panic(p)
+		}
+		if len(results) == 0 { // it may have changed what it was handed
+			if after, ok := list(args); ok && after != given {
+				note("changes its input to " + after)
+			} else if ok {
+				note("nothing")
+			}
+			return
+		}
+		for i, r := range results {
+			results[i] = reflect.ValueOf(r).Elem()
+		}
+		if s, ok := list(results); ok {
+			if len(results) > 1 {
+				s = "(" + s + ")"
+			}
+			note(s)
+		}
+	}
+}
+
+func list(args []interface{}) (s string, ok bool) {
+	defer func() {
+		if recover() != nil {
+			s, ok = "", false
+		}
+	}()
+	w := &walker{on: map[uintptr]bool{}}
+	var out []string
+	for _, a := range args {
+		if ts, ok := a.(Types); ok {
+			out = append(out, ts.say())
+			continue
+		}
+		w.n = 0 // so that a large receiver does not hide the arguments
+		v, is := a.(reflect.Value)
+		if !is {
+			v = reflect.ValueOf(a)
+		}
+		out = append(out, w.show(v))
+	}
+	s = strings.Join(out, ", ")
+	if root != "" {
+		s = strings.Replace(s, root, ".", -1)
+	}
+	return s, true
+}
+
+// plain writes arguments as Go source, if all of them are simple values.
+func plain(args []interface{}) string {
+	out := []string{}
+	for _, a := range args {
+		v := reflect.ValueOf(a)
+		s := ""
+		switch v.Kind() {
+		case reflect.Bool:
+			s = strconv.FormatBool(v.Bool())
+		case reflect.String:
+			if v.Len() > 500 {
+				return ""
+			}
+			s = strconv.Quote(v.String())
+		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+			s = strconv.FormatInt(v.Int(), 10)
+		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+			s = strconv.FormatUint(v.Uint(), 10)
+		case reflect.Float32, reflect.Float64:
+			if f := v.Float(); math.IsNaN(f) || math.IsInf(f, 0) {
+				return ""
+			}
+			s = strconv.FormatFloat(v.Float(), 'g', -1, 64)
+		default:
+			return ""
+		}
+		out = append(out, v.Type().String()+" "+s)
+	}
+	b, _ := json.Marshal(out)
+	return string(b)
+}
+
+type walker struct {
+	n  int
+	on map[uintptr]bool
+}
+
+func (w *walker) show(v reflect.Value) string {
+	if w.n++; w.n > nodes {
+		return "…"
+	}
+	switch v.Kind() {
+	case reflect.Invalid:
+		return "nil"
+	case reflect.Bool:
+		return strconv.FormatBool(v.Bool())
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		if v.Type() == reflect.TypeOf(time.Second) {
+			return time.Duration(v.Int()).String()
+		}
+		return strconv.FormatInt(v.Int(), 10)
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return strconv.FormatUint(v.Uint(), 10)
+	case reflect.Float32, reflect.Float64:
+		return strconv.FormatFloat(v.Float(), 'g', -1, 64)
+	case reflect.Complex64, reflect.Complex128:
+		return fmt.Sprint(v.Complex())
+	case reflect.String:
+		return quote(v.String())
+	case reflect.Func, reflect.Chan, reflect.UnsafePointer, reflect.Uintptr:
+		if v.Kind() != reflect.Uintptr && v.Pointer() == 0 {
+			return "nil"
+		}
+		return v.Kind().String()
+	case reflect.Interface:
+		if v.IsNil() {
+			return "nil"
+		}
+		return w.show(v.Elem())
+	case reflect.Ptr:
+		if v.IsNil() {
+			return "nil"
+		}
+		p := v.Pointer()
+		if w.on[p] {
+			return "(itself)"
+		}
+		w.on[p] = true
+		defer delete(w.on, p)
+		s := w.show(v.Elem())
+		if strings.HasPrefix(s, "error ") {
+			return s
+		}
+		return "&" + s
+	case reflect.Slice, reflect.Array:
+		if v.Kind() == reflect.Slice {
+			if v.IsNil() {
+				return "nil"
+			}
+			if v.Type().Elem().Kind() == reflect.Uint8 {
+				return raw(v.Bytes())
+			}
+		}
+		if v.Kind() == reflect.Array && v.Type().Elem().Kind() == reflect.Uint8 && v.Len() <= 64 {
+			b := make([]byte, v.Len())
+			for i := range b {
+				b[i] = byte(v.Index(i).Uint())
+			}
+			return fmt.Sprintf("0x%x", b)
+		}
+		var out []string
+		for i := 0; i < v.Len() && w.n <= nodes; i++ {
+			out = append(out, w.show(v.Index(i)))
+		}
+		return "[" + strings.Join(out, ", ") + "]"
+	case reflect.Map:
+		if v.IsNil() {
+			return "nil"
+		}
+		if v.Len() > nodes {
+			return fmt.Sprintf("map of %d", v.Len())
+		}
+		var out []string
+		for _, k := range v.MapKeys() {
+			out = append(out, w.show(k)+": "+w.show(v.MapIndex(k)))
+		}
+		sort.Strings(out)
+		return "map{" + strings.Join(out, ", ") + "}"
+	case reflect.Struct:
+		return w.fields(v)
+	}
+	return v.Kind().String()
+}
+
+func (w *walker) fields(v reflect.Value) string {
+	t := v.Type()
+	switch t.PkgPath() + "." + t.Name() {
+	case "time.Time":
+		if v.CanInterface() {
+			return v.Interface().(time.Time).UTC().Format(time.RFC3339Nano)
+		}
+		return "time"
+	case "errors.errorString":
+		return "error " + quote(v.Field(0).String())
+	case "fmt.wrapError", "fmt.wrapErrors", "fmt.fmtError":
+		return "error " + quote(v.FieldByName("msg").String())
+	case "strings.Builder":
+		return raw(v.FieldByName("buf").Bytes())
+	case "bytes.Buffer":
+		b, off := v.FieldByName("buf").Bytes(), int(v.FieldByName("off").Int())
+		if off < len(b) {
+			return raw(b[off:])
+		}
+		return `""`
+	case "net/url.URL":
+		if v.CanInterface() {
+			u := v.Interface().(url.URL)
+			return "url " + quote(u.String())
+		}
+	case "net/http.Request": // it carries things this cannot see, which the dots say
+		var out []string
+		for _, n := range []string{"Method", "URL", "Host", "Header", "Form"} {
+			if f := v.FieldByName(n); !empty(f) {
+				out = append(out, n+": "+w.show(f))
+			}
+		}
+		return "Request{" + strings.Join(append(out, "…"), ", ") + "}"
+	case "regexp.Regexp":
+		return "regexp " + quote(v.FieldByName("expr").String())
+	}
+	if shut(t) {
+		return t.Name() + "{…}"
+	}
+	var out []string
+	for i := 0; i < t.NumField() && w.n <= nodes; i++ {
+		if !empty(v.Field(i)) { // so that a new field nobody has set changes nothing
+			out = append(out, t.Field(i).Name+": "+w.show(v.Field(i)))
+		}
+	}
+	return t.Name() + "{" + strings.Join(out, ", ") + "}"
+}
+
+// shut says which values are left alone: ones that other goroutines may be
+// writing to, and the inner workings of the standard library.
+func shut(t reflect.Type) bool {
+	if on, ok := kinds.Load(t); ok {
+		return on.(bool)
+	}
+	is := false
+	switch t.PkgPath() {
+	case "sync", "sync/atomic", "testing", "context", "os", "net", "runtime", "reflect", "log", "log/slog", "database/sql", "os/exec", "crypto/tls", "unique", "math/rand", "math/rand/v2", "go/token", "text/template", "html/template":
+		is = true
+	}
+	for i := 0; i < t.NumField() && !is; i++ {
+		f := t.Field(i).Type
+		if f.Kind() == reflect.Struct && f != t {
+			is = f.PkgPath() == "sync" || f.PkgPath() == "sync/atomic" || f.PkgPath() == "testing" || f.PkgPath() != "time" && shut(f)
+		}
+		is = is || f.Kind() == reflect.Chan || f.Kind() == reflect.Ptr && f.Elem().PkgPath() == "sync"
+	}
+	kinds.Store(t, is)
+	return is
+}
+
+func empty(v reflect.Value) bool {
+	switch v.Kind() {
+	case reflect.Bool:
+		return !v.Bool()
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return v.Int() == 0
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return v.Uint() == 0
+	case reflect.Float32, reflect.Float64:
+		return v.Float() == 0
+	case reflect.String:
+		return v.Len() == 0
+	case reflect.Func, reflect.Chan, reflect.Interface, reflect.Ptr, reflect.Slice, reflect.Map, reflect.UnsafePointer:
+		return v.IsNil()
+	case reflect.Struct:
+		for i := 0; i < v.NumField(); i++ {
+			if !empty(v.Field(i)) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func quote(s string) string {
+	if len(s) > 20000 {
+		s = s[:20000] + hash(s)
+	}
+	return strconv.Quote(s)
+}
+
+func raw(b []byte) string {
+	if utf8.Valid(b) {
+		return quote(string(b))
+	}
+	if len(b) <= 64 {
+		return fmt.Sprintf("0x%x", b)
+	}
+	return fmt.Sprintf("%d bytes %s", len(b), hash(string(b)))
+}

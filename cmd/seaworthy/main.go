@@ -132,6 +132,13 @@ func (c *common) add(fs *flag.FlagSet) {
 }
 
 func (c *common) options() (planner.Options, error) {
+	if c.base == "main" { // nobody said, and some repositories call it something else
+		if _, err := (gitx.Repo{Dir: c.dir}).SHA(c.base); err != nil {
+			if b := trunk(c.dir); b != "" {
+				c.base = b
+			}
+		}
+	}
 	o := planner.Options{Dir: c.dir, Base: c.base, Workers: c.jobs, Now: time.Now(), QA: map[string]string{}, Memo: memo.Open()}
 	if c.fresh {
 		o.Memo = o.Memo.Fresh()
