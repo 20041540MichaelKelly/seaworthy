@@ -195,18 +195,82 @@ func python(dir string, env []string) []string {
 	return append(env, "PATH="+filepath.Join(dir, PythonHome, "bin")+sep+get("PATH"), "PYTHONPATH="+strings.Join(on, sep), "PYTHONHOME=", "VIRTUAL_ENV="+filepath.Join(dir, PythonHome))
 }
 
+var (
+	pinnedManager = regexp.MustCompile(`"packageManager"\s*:\s*"(yarn|pnpm)@(\d+)`)
+	shims         struct {
+		sync.Once
+		dir string
+	}
+)
+
+// manager lets a project have the Yarn or pnpm its package.json names. The Yarn
+// most machines have is version 1, which stops when it sees a newer one named,
+// and GitHub's runners have no pnpm at all. Corepack comes with Node and
+// fetches the right one. Nothing is changed on the machine itself.
+func manager(dir string, env []string) []string {
+	var m [][]byte
+	for d := dir; m == nil; d = filepath.Dir(d) {
+		b, _ := os.ReadFile(filepath.Join(d, "package.json"))
+		m = pinnedManager.FindSubmatch(b)
+		_, root := os.Stat(filepath.Join(d, ".git"))
+		if _, own := os.Stat(filepath.Join(d, ".yarn", "releases")); own == nil || m == nil && (root == nil || d == filepath.Dir(d)) {
+			return env // it brings its own, or names none
+		}
+	}
+	if _, err := exec.LookPath(string(m[1])); err == nil && (string(m[1]) != "yarn" || string(m[2]) == "1") {
+		return env // pnpm fetches the named version of itself
+	}
+	shims.Do(func() {
+		corepack, err := exec.LookPath("corepack")
+		if err != nil {
+			return
+		}
+		d, err := os.MkdirTemp("", "seaworthy-")
+		if err != nil {
+			return
+		}
+		keep(d)
+		if exec.Command(corepack, "enable", "--install-directory", d).Run() == nil {
+			shims.dir = d
+		}
+	})
+	if shims.dir == "" {
+		return env
+	}
+	path := os.Getenv("PATH")
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "PATH="); ok {
+			path = v
+		}
+	}
+	return append(env, "PATH="+shims.dir+string(os.PathListSeparator)+path, "COREPACK_ENABLE_DOWNLOAD_PROMPT=0", "COREPACK_ENABLE_AUTO_PIN=0", "COREPACK_ENABLE_STRICT=0")
+}
+
+// Tidy removes what was made for the whole run.
+func Tidy() {
+	if shims.dir != "" {
+		os.RemoveAll(shims.dir)
+	}
+}
+
 // live is what is running and what was made, so that being stopped half way
 // leaves neither behind.
 var live struct {
 	sync.Mutex
 	groups map[int]bool
 	made   []string
+	over   bool // told to stop, so nothing more is to be started or made
 }
+
+var errStopped = errors.New("told to stop")
 
 func keep(dir string) {
 	live.Lock()
 	defer live.Unlock()
 	live.made = append(live.made, dir)
+	if live.over {
+		os.RemoveAll(dir)
+	}
 }
 
 // end asks process groups to stop, and then makes them. Asking first matters:
@@ -233,6 +297,7 @@ func end(groups []int) {
 // Stop ends everything Run started and removes every scratch clone.
 func Stop() {
 	live.Lock()
+	live.over = true
 	var groups []int
 	for g := range live.groups {
 		groups = append(groups, g)
@@ -241,7 +306,9 @@ func Stop() {
 	live.Unlock()
 	end(groups)
 	for _, d := range made {
-		os.RemoveAll(d)
+		for i := 0; os.RemoveAll(d) != nil && i < 20; i++ { // something was still being written there
+			time.Sleep(50 * time.Millisecond)
+		}
 	}
 }
 
@@ -264,23 +331,31 @@ func Run(dir string, limit time.Duration, env []string, name string, args ...str
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	c := exec.CommandContext(ctx, name, args...)
-	c.Dir, c.Env = dir, python(dir, CleanEnv(append(env, "PYTHONDONTWRITEBYTECODE=1")...))
+	c.Dir, c.Env = dir, manager(dir, python(dir, CleanEnv(append(env, "PYTHONDONTWRITEBYTECODE=1")...)))
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	c.Cancel = func() error { end([]int{c.Process.Pid}); return nil }
 	c.WaitDelay = 5 * time.Second
 	var out, errb bytes.Buffer
 	c.Stdout, c.Stderr = &out, &errb
-	err := c.Start()
+	live.Lock()
+	err := errStopped
+	if !live.over {
+		err = c.Start()
+	}
 	if err == nil {
-		live.Lock()
 		if live.groups == nil {
 			live.groups = map[int]bool{}
 		}
 		live.groups[c.Process.Pid] = true
-		live.Unlock()
+	}
+	live.Unlock()
+	if err == nil {
 		err = c.Wait()
 		live.Lock()
 		delete(live.groups, c.Process.Pid)
+		if live.over {
+			err = errStopped
+		}
 		live.Unlock()
 	}
 	res := Result{Out: out.String(), Err: errb.String(), TimedOut: ctx.Err() != nil}

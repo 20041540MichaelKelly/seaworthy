@@ -272,4 +272,10 @@ func TestCompareShowsTheDifference(t *testing.T) {
 	if len(m) != 1 || m[0].Before != "[1]" || m[0].After != "[2]" || m[0].Count != 2 {
 		t.Errorf("%+v", m)
 	}
+	// What a test throws through the code is not the code's answer.
+	old = rec(seen("1", "x", `throws AssertionError("expected 1 to equal 2")`), seen("2", "y", `throws RangeError("too big")`))
+	m = c.Compare(old, old, rec(seen("1", "p", "3"), seen("2", "q", "4")))
+	if len(m) != 1 || m[0].Given != "2" || m[0].Count != 1 {
+		t.Errorf("%+v", m)
+	}
 }

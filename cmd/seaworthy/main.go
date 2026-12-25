@@ -80,6 +80,7 @@ func main() {
 	}
 	go gitx.Sweep()
 	code, err := f(os.Args[2:])
+	gitx.Tidy()
 	if errors.Is(err, flag.ErrHelp) {
 		os.Exit(0)
 	}

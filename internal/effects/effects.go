@@ -274,6 +274,9 @@ func (c *Change) Compare(before, again, after *Record) []Move {
 			for _, v := range was.Got {
 				old = v
 			}
+			if checked.MatchString(old) || checked.MatchString(fresh) {
+				continue
+			}
 			if m == nil {
 				m = &Move{File: c.now(file), Name: c.name(name), Edited: c.edited(file, name)}
 				m.Through, m.Root = spots.why(m.File, m.Name), spots.root(m.File, m.Name)
@@ -303,6 +306,10 @@ func (c *Change) Compare(before, again, after *Record) []Move {
 	})
 	return out
 }
+
+// A test may hand its own checks to the code. One that fails there is thrown
+// through the code, and says that the test noticed, not what the code gives.
+var checked = regexp.MustCompile(`^throws (Jest)?Assertion(Error|Failed)?\w*\(`)
 
 func simpler(a, b string) bool { return len(a) < len(b) || len(a) == len(b) && a < b }
 
