@@ -3,6 +3,6 @@
   "customs": {"repo": "https://github.com/20041540MichaelKelly/shipshape-customs", "commit": "223ffe0e490027ddf72eef67a7044f5a3ddca0af", "build": "./cmd/customs", "licence": "MIT"},
   "exhibit": {"repo": "https://github.com/20041540MichaelKelly/exhibit", "commit": "535345a2d34fd9555b18934f96e45dfda9d10187", "script": "src/cli.mjs", "package": "playwright-core@1.63.0", "licence": "MIT"},
   "shipshape": {"repo": "https://github.com/20041540MichaelKelly/shipshape", "commit": "c37cffce790bf953375794d4009e89a404547280", "build": "./cmd/shipshape", "licence": "AGPL-3.0"},
-  "watertight": {"repo": "https://github.com/20041540MichaelKelly/watertight", "commit": "15b14f39f2a36adf87494c381189d9a04128d996", "script": "src/cli.mjs", "licence": "MIT"},
+  "watertight": {"repo": "https://github.com/20041540MichaelKelly/watertight", "commit": "8f95b5cf3804de0aca5d69453fcefa84261faae4", "script": "src/cli.mjs", "licence": "MIT"},
   "ctx-holder": {"repo": "https://github.com/20041540MichaelKelly/ctx-holder", "commit": "d8be480eae07383f101577dd86ed8acb0417ce06", "script": "src/cli.mjs", "licence": "MIT"}
 }
