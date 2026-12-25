@@ -166,6 +166,30 @@ func Read(dir string) (*Record, error) {
 	return r, nil
 }
 
+// Add takes in what another run of the same code wrote.
+func (r *Record) Add(o *Record) {
+	for f := range o.Loaded {
+		r.Loaded[f] = true
+	}
+	for k, f := range o.Funcs {
+		r.Funcs[k] = f
+	}
+	for k, calls := range o.Calls {
+		if r.Calls[k] == nil {
+			r.Calls[k] = map[string]*Seen{}
+		}
+		for g, s := range calls {
+			if had := r.Calls[k][g]; had != nil {
+				for h, v := range s.Got {
+					had.Got[h] = v
+				}
+			} else {
+				r.Calls[k][g] = s
+			}
+		}
+	}
+}
+
 // Move is a function that answers differently now.
 type Move struct {
 	File, Name           string
@@ -183,6 +207,7 @@ type Change struct {
 	Changed  []string          // source files edited or removed, by their old path
 	Moved    map[string]string // files that moved, old path to new
 	Renamed  map[string]string // names that changed, old to new
+	Talk     []string          // files where only comments changed
 
 	spots spread
 }
@@ -224,16 +249,17 @@ func (c *Change) Compare(before, again, after *Record) []Move {
 			if is == nil || len(was.Got) != 1 || twice == nil || !same(was.Got, twice.Got) {
 				continue
 			}
-			fresh := ""
+			fresh, old, still := "", "", false
 			for _, h := range sorted(is.Got) {
 				if _, had := was.Got[h]; !had {
 					fresh = is.Got[h]
+				} else {
+					still = true // the answer depends on something the arguments do not show
 				}
 			}
-			if fresh == "" {
+			if fresh == "" || still {
 				continue
 			}
-			var old string
 			for _, v := range was.Got {
 				old = v
 			}
@@ -255,8 +281,7 @@ func (c *Change) Compare(before, again, after *Record) []Move {
 		used[m.Through] = true
 	}
 	for i := range out {
-		owner, _, _ := strings.Cut(out[i].Name, ".")
-		out[i].Last = !used[owner]
+		out[i].Last = !used[owner(out[i].File, out[i].Name)]
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Edited != out[j].Edited {
@@ -284,12 +309,15 @@ func same(a, b map[string]string) bool {
 func (c *Change) edited(file, name string) bool {
 	was, is := c.Old.get(file), c.New.get(c.now(file))
 	owner, method, dot := strings.Cut(name, ".")
+	if isGo(file) {
+		owner, dot = name, false
+	}
 	if dot {
 		n := c.name(name)
 		o, m, _ := strings.Cut(n, ".")
 		return part(was, owner, method) != part(is, o, m)
 	}
-	a, b := split(was)[owner].body, split(is)[c.name(owner)].body
+	a, b := c.Old.decls(file)[owner].body, c.New.decls(c.now(file))[c.name(owner)].body
 	for o, n := range c.Renamed {
 		a = regexp.MustCompile(`\b`+regexp.QuoteMeta(o)+`\b`).ReplaceAllString(a, n)
 	}
@@ -300,14 +328,11 @@ func (c *Change) edited(file, name string) bool {
 // so on outward, with the name it reaches the change through.
 type spread map[string]map[string]string
 
-func (s spread) why(file, name string) string {
-	owner, _, _ := strings.Cut(name, ".")
-	return s[file][owner]
-}
+func (s spread) why(file, name string) string { return s[file][owner(file, name)] }
 
 // root follows the chain back to the edited name it starts from.
 func (s spread) root(file, name string) string {
-	owner, _, _ := strings.Cut(name, ".")
+	owner := owner(file, name)
 	via, in := s[file][owner]
 	if !in {
 		return ""
@@ -340,7 +365,7 @@ func (c *Change) touched() spread {
 	var todo []at
 	for _, f := range c.Changed {
 		n := c.now(f)
-		a, b := split(c.Old.get(f)), split(c.New.get(n))
+		a, b := c.Old.decls(f), c.New.decls(n)
 		out[n] = map[string]string{}
 		for name := range a {
 			if to := c.name(name); c.edited(f, name) {
@@ -361,7 +386,7 @@ func (c *Change) touched() spread {
 	parts := map[string]map[string]decl{}
 	for _, f := range files {
 		if watched(f) {
-			parts[f] = split(c.New.get(f))
+			parts[f] = c.New.decls(f)
 		}
 	}
 	for i := 0; i < len(todo); i++ {
@@ -369,8 +394,12 @@ func (c *Change) touched() spread {
 		uses := regexp.MustCompile(`(^|[^\w$.])` + regexp.QuoteMeta(t.name) + `($|[^\w$])`)
 		reach, _ := c.New.Reach([]string{t.file})
 		for _, f := range reach {
+			uses := uses
+			if isGo(f) {
+				uses = usesGo(t.name, path.Dir(f) == path.Dir(t.file))
+			}
 			for name, d := range parts[f] {
-				if f == t.file && name == t.name || !uses.MatchString(strings.TrimPrefix(d.body, name)) {
+				if f == t.file && name == t.name || !uses.MatchString(inside(f, name, d.body)) {
 					continue
 				}
 				if out[f] == nil {
@@ -384,6 +413,18 @@ func (c *Change) touched() spread {
 		}
 	}
 	return out
+}
+
+// inside is a declaration's text, less the name it declares.
+func inside(file, name, body string) string {
+	if isGo(file) {
+		_, m, dot := strings.Cut(name, ".")
+		if !dot {
+			m = name
+		}
+		return regexp.MustCompile(`^(func (\([^)]*\) )?)?`+regexp.QuoteMeta(m)+`\b`).ReplaceAllString(body, "")
+	}
+	return strings.TrimPrefix(body, name)
 }
 
 func (c *Change) isNewName(n string) bool {
@@ -445,10 +486,10 @@ func (t *Tree) Tests(changed []string) (near, far []string) {
 		in[f] = true
 	}
 	for _, f := range t.Files {
-		if Test(f) && !skipped.MatchString(f) {
+		if Test(f) && !skipped.MatchString(f) && (!isGo(f) || codeGo(f)) {
 			if in[f] {
 				near = append(near, f)
-			} else {
+			} else if !placed.MatchString(f) || runnable.MatchString(f) { // the others may be used by a test that stays
 				far = append(far, f)
 			}
 		}
@@ -462,13 +503,11 @@ func (c *Change) Unseen(before, after *Record) []string {
 	called := map[string]bool{}
 	for k := range before.Calls {
 		f, n, _ := strings.Cut(k, "\x00")
-		o, _, _ := strings.Cut(c.name(n), ".")
-		called[key(c.now(f), o)] = true
+		called[key(c.now(f), owner(f, c.name(n)))] = true
 	}
 	for k := range after.Calls {
 		f, n, _ := strings.Cut(k, "\x00")
-		o, _, _ := strings.Cut(n, ".")
-		called[key(f, o)] = true
+		called[key(f, owner(f, n))] = true
 	}
 	var out []string
 	back := map[string]string{}
@@ -480,7 +519,7 @@ func (c *Change) Unseen(before, after *Record) []string {
 		if back[f] != "" {
 			old = back[f]
 		}
-		was, is := split(c.Old.get(old)), split(c.New.get(f))
+		was, is := c.Old.decls(old), c.New.decls(f)
 		for n, via := range names {
 			if _, had := was[n]; via != "" && had && is[n].fn && !called[key(f, n)] {
 				out = append(out, n+" in "+f)
@@ -511,6 +550,9 @@ func (c *Change) Replay(r *Record, dir string, runner string) (old, now string) 
 		}
 	}
 	for _, k := range sorted(r.Calls) {
+		if isGo(r.Funcs[k].File) {
+			continue
+		}
 		ps := r.Funcs[k].Params
 		for _, g := range sorted(r.Calls[k]) {
 			var vs []json.RawMessage
@@ -533,7 +575,7 @@ func (c *Change) Replay(r *Record, dir string, runner string) (old, now string) 
 	for _, k := range sorted(r.Funcs) {
 		f := r.Funcs[k]
 		nf, nn := c.now(f.File), c.name(f.Name)
-		if _, in := spots[nf][nn]; !in || f.Waits || f.Params == nil || strings.Contains(f.Name, ".") ||
+		if _, in := spots[nf][nn]; !in || isGo(nf) || f.Waits || f.Params == nil || strings.Contains(f.Name, ".") ||
 			!exported(c.Old.get(f.File), f.Name) || !exported(c.New.get(nf), nn) ||
 			!c.Old.calculates(f.File, map[string]bool{}) || !c.New.calculates(nf, map[string]bool{}) {
 			continue
@@ -573,7 +615,7 @@ func (c *Change) Replay(r *Record, dir string, runner string) (old, now string) 
 		if runner == "vitest" {
 			o.WriteString("import { test as again } from 'vitest';\n")
 		} else {
-			o.WriteString("const again = typeof test === 'function' ? test : (_, f) => f();\n")
+			o.WriteString("const again = typeof test === 'function' ? test : typeof it === 'function' ? it : (_, f) => f();\n")
 		}
 		o.WriteString("again('seaworthy asks again', async () => {\n")
 		for _, f := range sorted(jobs) {
@@ -608,9 +650,17 @@ func relative(from, to string) string {
 // Suffix is the ending that makes a runner pick a test file up.
 func Suffix(p string) string { return runnable.FindString(p) }
 
-// Beside names a new test file with the same ending as one the runner already
-// picks up.
-func Beside(stem, like, tag string) string { return stem + "." + tag + Suffix(like) }
+// Beside names a new test file that the runner will pick up, as it does like.
+func Beside(stem, like, tag string) string {
+	if s := Suffix(like); s != "" {
+		return stem + "." + tag + s
+	}
+	ext := path.Ext(like)
+	if stem = strings.TrimSuffix(stem, ext); regexp.MustCompile(`^tests?\.`).MatchString(path.Base(like)) { // AVA and Node look for test.js and test-*.js
+		return path.Join(path.Dir(stem), "test-"+tag+ext)
+	}
+	return stem + "." + tag + ext
+}
 
 // Key turns a function's key in the old record into its key in the new.
 func (c *Change) Key(old string) string {

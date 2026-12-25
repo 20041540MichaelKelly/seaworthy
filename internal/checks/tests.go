@@ -184,6 +184,11 @@ func tests(e *evidence) model.Check {
 			bad++
 		}
 	}
+	for _, f := range out.Findings {
+		if f.Rule == "failed-before" && bad == 0 && p.Verdict == "fail" {
+			p.Verdict, open = "inconclusive", append(open, "its tests were already failing")
+		}
+	}
 	switch {
 	case p.Verdict == "inconclusive" && bad == 0 && len(open) == 0 && settingsOnly(e.files):
 		out.Summary = "only settings changed, and no test could cover those"
@@ -217,24 +222,35 @@ func settingsOnly(files []string) bool {
 
 // plain replaces "npm test fails" with which test, and why.
 func plain(e *evidence, r runs, fs []model.Finding) []model.Finding {
-	var out []model.Finding
-	failing := false
-	for _, f := range fs {
-		if f.Rule == "tests" && f.Level == model.Block {
-			failing = true
-			continue
-		}
-		out = append(out, f)
-	}
 	was := map[string]string{}
 	for _, c := range r.before {
 		was[c.Name] = c.State
 	}
-	ups, bad := r.upsets(), []criteria.Case{}
+	ups, bad, stood := r.upsets(), []criteria.Case{}, []string{}
 	for _, c := range r.after {
-		if c.State == "fail" {
+		if c.State == "fail" && was[c.Name] == "fail" {
+			stood = append(stood, said(c.Name))
+		} else if c.State == "fail" {
 			bad = append(bad, c)
 		}
+	}
+	var out []model.Finding
+	failing := false
+	for _, f := range fs {
+		// Watertight goes by the suite as a whole. With each test's own result, what is new can be told from what is old.
+		if f.Rule == "tests" && (f.Level == model.Block || len(stood) > 0) {
+			failing = failing || f.Level == model.Block || len(bad) > 0
+			continue
+		}
+		out = append(out, f)
+	}
+	if n := len(stood); n > 0 {
+		f := model.Finding{Rule: "failed-before", Level: model.Warn, Title: "This test was already failing: " + stood[0], Fix: "Nothing to do with this change. Until it is fixed, it cannot catch anything."}
+		if n > 1 {
+			f.Title, f.Detail = plural(n, "test")+" were already failing", "Such as: "+strings.Join(stood[:min(n, 3)], "; ")+"."
+			f.Fix = "Nothing to do with this change. Until they are fixed, they cannot catch anything."
+		}
+		out = append(out, f)
 	}
 	if failing {
 		n := len(out)
@@ -268,7 +284,7 @@ func plain(e *evidence, r runs, fs []model.Finding) []model.Finding {
 				}
 				out = append(out, f)
 			}
-			if len(bad) == 0 {
+			if len(bad) == 0 && len(stood) == 0 {
 				for _, f := range fs {
 					if f.Rule == "tests" {
 						out = append(out, f)

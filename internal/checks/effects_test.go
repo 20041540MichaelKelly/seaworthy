@@ -116,6 +116,12 @@ func TestEffectsStayQuietWhenNothingMoves(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			c := look(t, shop, change)
+			if name == "comments and layout" {
+				if c.Status != model.Skipped || c.Summary != "edits only comments" {
+					t.Error(text(c))
+				}
+				return
+			}
 			if c.Status != model.Pass || len(c.Findings) != 0 || !strings.Contains(c.Summary, "nothing else moved") {
 				t.Errorf("%s", text(c))
 			}
@@ -155,7 +161,7 @@ func TestEffectsSaysWhatItCannotFollow(t *testing.T) {
 	if c.Status != model.Unknown || !strings.Contains(c.Summary, "no test reaches") {
 		t.Errorf("no tests: %s", text(c))
 	}
-	c = look(t, shop, map[string]string{"schema.prisma": "model A {}", "main.go": "package main", "README.md": "hello", "src/new.js": "export const n = 1;\n"})
+	c = look(t, shop, map[string]string{"schema.prisma": "model A {}", "main.py": "x = 1", "README.md": "hello", "src/new.js": "export const n = 1;\n"})
 	if c.Status != model.Skipped || len(c.Blind) != 2 {
 		t.Errorf("other files: %s", text(c))
 	}
@@ -192,5 +198,123 @@ func TestBorrowedPackagesLeadToThisCheckout(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(from, "node_modules/dep/v.txt")); string(b) != "dep" {
 		t.Error("clearing up reached into the packages it borrowed")
+	}
+}
+
+// The same shop in Go. invoice.go is never edited by the changes below.
+var goShop = map[string]string{
+	"go.mod": "module example.com/shop\n\ngo 1.21\n",
+	"price/price.go": `package price
+
+import "math"
+
+const rate = 1.0
+
+// Of is what an ad costs.
+func Of(cpm float64, live bool) int {
+	if cpm <= 0 {
+		return 0
+	}
+	return int(math.Round(cpm * rate))
+}
+
+func Half(cpm float64) int { return Of(cpm, false) / 2 }
+`,
+	"price/price_test.go": `package price
+
+import "testing"
+
+func TestOf(t *testing.T) {
+	Of(200, false)
+	Of(100, true)
+	Half(10)
+}
+`,
+	"invoice/invoice.go": `package invoice
+
+import "example.com/shop/price"
+
+type Invoice struct{ lines []float64 }
+
+func (i *Invoice) Add(cpm float64) { i.lines = append(i.lines, cpm) }
+
+func (i *Invoice) Total() (n int) {
+	for _, c := range i.lines {
+		n += price.Of(c, false)
+	}
+	return
+}
+
+func Never(views float64) int { return price.Of(views, true) }
+`,
+	"invoice/invoice_test.go": `package invoice
+
+import "testing"
+
+func TestInvoice(t *testing.T) {
+	var i Invoice
+	i.Add(40)
+	i.Total()
+}
+`,
+	"far/far.go":      "package far\n\nfunc Far() int { return 1 }\n",
+	"far/far_test.go": "package far\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestFar(t *testing.T) {\n\tif f := os.Getenv(\"SW_FAR\"); f != \"\" {\n\t\tos.WriteFile(f, nil, 0o644)\n\t}\n}\n",
+}
+
+func swap(file, old, now string) map[string]string {
+	if !strings.Contains(goShop[file], old) {
+		panic("no " + old)
+	}
+	return map[string]string{file: strings.Replace(goShop[file], old, now, 1)}
+}
+
+func TestEffectsInGoReachPastTheEdit(t *testing.T) {
+	far := filepath.Join(t.TempDir(), "far")
+	t.Setenv("SW_FAR", far)
+	x := look(t, goShop, swap("price/price.go", "rate = 1.0", "rate = 2.0"))
+	s := text(x)
+	for _, want := range []string{"3 functions it does not edit answer differently", "Changing `rate`", "Half(10) gave 5 and now gives 10", "Invoice.Total(&Invoice{lines: [40]}) gave 40 and now gives 80", "Never in invoice/invoice.go: it uses what changed, and no test reaches it"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("no %q in\n%s", want, s)
+		}
+	}
+	if _, err := os.Stat(far); err == nil {
+		t.Error("a test that cannot notice the change was run")
+	}
+}
+
+func TestEffectsInGoStayQuiet(t *testing.T) {
+	for name, change := range map[string]map[string]string{
+		"written another way": swap("price/price.go", "if cpm <= 0 {", "if !(cpm > 0) {"),
+		"only the comment":    swap("price/price.go", "is what an ad costs", "says what an ad costs"),
+	} {
+		x := look(t, goShop, change)
+		if len(x.Findings) > 0 || x.Status == model.Unknown {
+			t.Errorf("%s: %s", name, text(x))
+		}
+	}
+}
+
+func TestEffectsInGoWithNewTests(t *testing.T) {
+	// The new test asks something the old one did not, of a function the change does not edit.
+	c := swap("price/price.go", "cpm <= 0", "cpm <= 5")
+	c["price/price_test.go"] = strings.Replace(goShop["price/price_test.go"], "Half(10)", "Half(4)", 1)
+	if s := text(look(t, goShop, c)); !strings.Contains(s, "Half(4) gave 2 and now gives 0") {
+		t.Errorf("the new test was not asked of the old code:\n%s", s)
+	}
+	// A new test that the old code cannot compile leaves the old tests to answer.
+	c = swap("price/price.go", "rate = 1.0", "rate = 2.0")
+	c["price/price.go"] += "\nfunc Third(cpm float64) int { return Of(cpm, false) / 3 }\n"
+	c["price/price_test.go"] = strings.Replace(goShop["price/price_test.go"], "Half(10)", "Half(10)\n\tThird(9)", 1)
+	if s := text(look(t, goShop, c)); !strings.Contains(s, "Half(10) gave 5 and now gives 10") {
+		t.Errorf("nothing was compared:\n%s", s)
+	}
+}
+
+func TestEffectsInGoAskMoreThanTheTestsDid(t *testing.T) {
+	// No test asks Half about 200, but one asks Of, whose parameter has the same name.
+	x := look(t, goShop, swap("price/price.go", "return int(math.Round(cpm * rate))", "if cpm > 150 {\n\t\treturn 150\n\t}\n\treturn int(math.Round(cpm * rate))"))
+	if s := text(x); !strings.Contains(s, "Half(200) gave 100 and now gives 75") {
+		t.Errorf("no extra question was asked:\n%s", s)
 	}
 }
