@@ -60,7 +60,7 @@ func (p *Policy) Detect(show func(string) ([]byte, bool)) {
 			res = &Results{Run: "go test -json ./..."}
 		}
 	}
-	if has("pytest.ini") || has("conftest.py") || has("tests/conftest.py") || mentions(show, "pyproject.toml", "pytest") || mentions(show, "requirements.txt", "pytest") {
+	if pytest(show) {
 		verify = append(verify, "python3 -m pytest -q")
 		if res == nil {
 			res = &Results{Run: "python3 -m pytest -q --junitxml=" + Report, File: Report}

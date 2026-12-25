@@ -100,6 +100,7 @@ func borrow(top string) (Repo, func(), error) {
 	if err != nil {
 		return Repo{}, nil, err
 	}
+	keep(tmp)
 	done := func() { os.RemoveAll(tmp) }
 	dir := filepath.Join(tmp, "repo")
 	if out, err := exec.Command("git", "clone", "-q", "--shared", "--no-checkout", top, dir).CombinedOutput(); err != nil {
@@ -165,19 +166,123 @@ type Result struct {
 	TimedOut bool
 }
 
+// PythonHome is the folder a scratch checkout's Python packages are in. The
+// file PythonPaths in it lists the folders of the checkout that hold its own
+// packages, which come first: they may have been installed for another checkout.
+const PythonHome, PythonPaths = ".venv", "seaworthy-paths"
+
+func python(dir string, env []string) []string {
+	b, err := os.ReadFile(filepath.Join(dir, PythonHome, PythonPaths))
+	if err != nil {
+		return env
+	}
+	var on []string
+	for _, p := range strings.Fields(string(b)) {
+		on = append(on, filepath.Join(dir, p))
+	}
+	get := func(name string) string {
+		for i := len(env) - 1; i >= 0; i-- {
+			if v, ok := strings.CutPrefix(env[i], name+"="); ok {
+				return v
+			}
+		}
+		return ""
+	}
+	sep := string(os.PathListSeparator)
+	if had := get("PYTHONPATH"); had != "" {
+		on = append([]string{had}, on...)
+	}
+	return append(env, "PATH="+filepath.Join(dir, PythonHome, "bin")+sep+get("PATH"), "PYTHONPATH="+strings.Join(on, sep), "PYTHONHOME=", "VIRTUAL_ENV="+filepath.Join(dir, PythonHome))
+}
+
+// live is what is running and what was made, so that being stopped half way
+// leaves neither behind.
+var live struct {
+	sync.Mutex
+	groups map[int]bool
+	made   []string
+}
+
+func keep(dir string) {
+	live.Lock()
+	defer live.Unlock()
+	live.made = append(live.made, dir)
+}
+
+// end asks process groups to stop, and then makes them. Asking first matters:
+// a tool may have started others in groups of their own, and has to stop those.
+func end(groups []int) {
+	for _, g := range groups {
+		syscall.Kill(-g, syscall.SIGTERM)
+	}
+	for i := 0; i < 20; i++ {
+		left := false
+		for _, g := range groups {
+			left = left || syscall.Kill(-g, 0) == nil
+		}
+		if !left {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	for _, g := range groups {
+		syscall.Kill(-g, syscall.SIGKILL)
+	}
+}
+
+// Stop ends everything Run started and removes every scratch clone.
+func Stop() {
+	live.Lock()
+	var groups []int
+	for g := range live.groups {
+		groups = append(groups, g)
+	}
+	made := live.made
+	live.Unlock()
+	end(groups)
+	for _, d := range made {
+		os.RemoveAll(d)
+	}
+}
+
+var ours = regexp.MustCompile(`^seaworthy-(watch-)?\d+$`)
+
+// Sweep removes scratch clones that a run which was killed outright left
+// behind. None of them is meant to last more than a few minutes.
+func Sweep() {
+	old, _ := filepath.Glob(filepath.Join(os.TempDir(), "seaworthy-*"))
+	for _, d := range old {
+		if st, err := os.Stat(d); err == nil && ours.MatchString(filepath.Base(d)) && st.IsDir() && time.Since(st.ModTime()) > 24*time.Hour {
+			os.RemoveAll(d)
+		}
+	}
+}
+
 // Run executes a command with credentials removed. The whole process group is
 // killed on timeout, so a test that starts a server cannot outlive it.
 func Run(dir string, limit time.Duration, env []string, name string, args ...string) (Result, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	c := exec.CommandContext(ctx, name, args...)
-	c.Dir, c.Env = dir, CleanEnv(env...)
+	c.Dir, c.Env = dir, python(dir, CleanEnv(append(env, "PYTHONDONTWRITEBYTECODE=1")...))
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	c.Cancel = func() error { return syscall.Kill(-c.Process.Pid, syscall.SIGKILL) }
+	c.Cancel = func() error { end([]int{c.Process.Pid}); return nil }
 	c.WaitDelay = 5 * time.Second
 	var out, errb bytes.Buffer
 	c.Stdout, c.Stderr = &out, &errb
-	err := c.Run()
+	err := c.Start()
+	if err == nil {
+		live.Lock()
+		if live.groups == nil {
+			live.groups = map[int]bool{}
+		}
+		live.groups[c.Process.Pid] = true
+		live.Unlock()
+		err = c.Wait()
+		live.Lock()
+		delete(live.groups, c.Process.Pid)
+		live.Unlock()
+	}
 	res := Result{Out: out.String(), Err: errb.String(), TimedOut: ctx.Err() != nil}
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {

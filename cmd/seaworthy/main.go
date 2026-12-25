@@ -12,10 +12,12 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/20041540MichaelKelly/seaworthy/internal/brief"
@@ -66,6 +68,17 @@ func main() {
 		fmt.Fprintf(os.Stderr, "seaworthy: no command called %q\n\n%s\n", os.Args[1], help)
 		os.Exit(2)
 	}
+	if os.Args[1] != "rule" { // that one waits for a person, and says goodbye in its own way
+		stop := make(chan os.Signal, 1)
+		signal.Notify(stop, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+		go func() {
+			s := <-stop
+			gitx.Stop()
+			n, _ := s.(syscall.Signal)
+			os.Exit(128 + int(n))
+		}()
+	}
+	go gitx.Sweep()
 	code, err := f(os.Args[2:])
 	if errors.Is(err, flag.ErrHelp) {
 		os.Exit(0)
