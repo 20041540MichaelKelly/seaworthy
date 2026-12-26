@@ -1,6 +1,6 @@
 {
   "name": "seaworthy",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "displayName": "Seaworthy",
   "description": "Works by itself. Asks you what a task leaves open before the code is written, checks each commit in the background, and has Claude fix what it finds.",
   "author": { "name": "Michael Kelly", "url": "https://github.com/20041540MichaelKelly" },

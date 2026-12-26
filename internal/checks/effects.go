@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/20041540MichaelKelly/seaworthy/internal/effects"
 	"github.com/20041540MichaelKelly/seaworthy/internal/gitx"
@@ -30,7 +31,7 @@ var errUnreached = errors.New("no test reaches the code it edits or anything tha
 
 var (
 	prose  = regexp.MustCompile(`(?i)\.(md|mdx|txt|png|jpe?g|gif|svg|ico|webp|mp4|pdf|woff2?|snap)$|(^|/)(LICENSE|CODEOWNERS|\.gitignore|\.editorconfig)$|^\.github/|^seaworthy\.json$`)
-	others = regexp.MustCompile(`\.(py|rb|java|kt|cs|php|rs|swift|scala)$`)
+	others = regexp.MustCompile(`\.(rb|java|kt|cs|php|rs|swift|scala)$`)
 	pinned = regexp.MustCompile(`(^|/)(package(-lock)?\.json|pnpm-lock\.yaml|yarn\.lock|go\.(mod|sum)|uv\.lock|poetry\.lock|requirements[^/]*\.txt)$`)
 )
 
@@ -59,7 +60,7 @@ func sideEffects(e *evidence) model.Check {
 		case pinned.MatchString(f):
 			out.Blind = append(out.Blind, f+": what its package changes do")
 		case others.MatchString(f):
-			out.Blind = append(out.Blind, f+": only JavaScript, TypeScript and Go can be followed so far")
+			out.Blind = append(out.Blind, f+": only JavaScript, TypeScript, Go and Python can be followed so far")
 		case strings.HasSuffix(f, ".json") && len(c.Changed) > 0:
 		default:
 			out.Blind = append(out.Blind, f+" is not code this can follow")
@@ -70,7 +71,7 @@ func sideEffects(e *evidence) model.Check {
 		return out
 	}
 	if len(c.Changed) == 0 {
-		out.Status, out.Summary = model.Skipped, "edits no existing JavaScript, TypeScript or Go"
+		out.Status, out.Summary = model.Skipped, "edits no existing JavaScript, TypeScript, Go or Python"
 		return out
 	}
 	files := c.Watchable()
@@ -84,23 +85,37 @@ func sideEffects(e *evidence) model.Check {
 	}
 	before, after, moves, err := e.compare(c, files, tests)
 	if err != nil {
+		if errors.Is(err, errUnreached) {
+			err = errUnreached // on whichever side it was found
+		}
 		out.Status, out.Summary, out.Final = model.Unknown, err.Error(), errors.Is(err, errUnreached)
 		return out
 	}
 	e.moves = moves
 	unseen := c.Unseen(before, after)
-	for i, u := range unseen {
-		if i == 8 {
-			out.Blind = append(out.Blind, fmt.Sprintf("%d more functions no test reaches", len(unseen)-i))
-			break
+	if n := len(unseen); n > 5 {
+		out.Blind = append(out.Blind, fmt.Sprintf("%d functions that may use what changed, because no test reaches them. Such as %s and %s", n, strings.Join(unseen[:2], ", "), unseen[2]))
+	} else {
+		for _, u := range unseen {
+			out.Blind = append(out.Blind, u+": it uses what changed, and no test reaches it")
 		}
-		out.Blind = append(out.Blind, u+": it uses what changed, and no test reaches it")
 	}
 	var far []effects.Move
+	var hidden []string // it cannot say what differs, and nobody can judge that
 	for _, m := range moves {
-		if !m.Edited {
+		switch {
+		case m.Edited:
+		case m.Before == m.After:
+			hidden = append(hidden, "`"+m.Name+"`")
+		default:
 			far = append(far, m)
 		}
+	}
+	if n := len(hidden); n > 0 {
+		if n > 3 {
+			hidden = append(hidden[:3], fmt.Sprintf("%d more", n-3))
+		}
+		out.Blind = append(out.Blind, "the end of a very long answer, which is not what it was: "+strings.Join(hidden, ", "))
 	}
 	out.Findings = causes(far)
 	n := 0
@@ -118,6 +133,8 @@ func sideEffects(e *evidence) model.Check {
 				out.Summary = "the tests load the code it edits, but call nothing there that can be watched"
 			}
 		}
+	case len(far) == 0 && len(hidden) > 0:
+		out.Summary = "watched " + plural(n, "function") + " in " + plural(len(files), "file") + ", and nothing else moved that can be shown"
 	case len(far) == 0:
 		out.Summary = "watched " + plural(n, "function") + " in " + plural(len(files), "file") + ", and nothing else moved"
 	case len(far) == 1:
@@ -127,6 +144,8 @@ func sideEffects(e *evidence) model.Check {
 	}
 	return out
 }
+
+func made(m effects.Move) bool { return strings.HasSuffix(m.Name, ".__init__") }
 
 func answer(m effects.Move) string {
 	short := func(s string, n int) string {
@@ -165,7 +184,8 @@ func causes(far []effects.Move) (out []model.Finding) {
 	}
 	for _, root := range order {
 		ms := by[root]
-		sort.SliceStable(ms, func(i, j int) bool { return ms[i].Last && !ms[j].Last }) // the far end says most about the effect
+		sort.SliceStable(ms, func(i, j int) bool { return ms[i].Last && !ms[j].Last })   // the far end says most about the effect
+		sort.SliceStable(ms, func(i, j int) bool { return !made(ms[i]) && made(ms[j]) }) // and what an object holds when it is made says least
 		what := "This change"
 		if root != "" {
 			what = "Changing `" + root + "`"
@@ -314,6 +334,11 @@ func (e *evidence) compare(c *effects.Change, files [][2]string, tests map[strin
 	if cmd == "" {
 		return nil, nil, nil, fmt.Errorf("no test command is known; set verify in seaworthy.json")
 	}
+	for _, f := range c.Changed { // the results may come from one runner of several
+		if strings.HasSuffix(f, ".py") && !strings.Contains(cmd, "pytest") && len(e.Policy.Verify) > 1 {
+			cmd = strings.Join(e.Policy.Verify, "; ")
+		}
+	}
 	type side struct {
 		wt        gitx.Repo
 		rec, sha  string
@@ -322,14 +347,16 @@ func (e *evidence) compare(c *effects.Change, files [][2]string, tests map[strin
 		from      []string
 		firstTest string
 		packages  map[string][]string // Go packages with tests, by module
+		onPath    string              // a folder Python has to load from, to be watched
 		mixed     bool                // its Go packages also hold the other version's tests
+		foreign   bool                // it has tests of the other version, in any language
 	}
-	// own leaves a side with only its own Go tests. The tests of one version
-	// need not compile, or finish, with the code of the other.
-	own := func(s *side) error {
-		s.mixed = false
+	// own leaves a side with only its own tests. The tests of one version need
+	// not compile, or finish, with the code of the other.
+	own := func(s *side, goOnly bool) error {
+		s.mixed, s.foreign = false, s.foreign && goOnly
 		for p := range tests {
-			if !strings.HasSuffix(p, ".go") {
+			if goOnly && !strings.HasSuffix(p, ".go") {
 				continue
 			}
 			b, ok := e.Repo.Show(s.sha, p)
@@ -374,6 +401,9 @@ func (e *evidence) compare(c *effects.Change, files [][2]string, tests map[strin
 		}
 		for _, f := range files {
 			b, _ := e.Repo.Show(s.sha, f[s.n])
+			if strings.HasSuffix(f[s.n], ".py") {
+				continue // watched from outside
+			}
 			if strings.HasSuffix(f[s.n], ".go") {
 				over[f[s.n]] = []byte(s.tree.WatchGo(string(b), f[s.n]))
 			} else {
@@ -383,6 +413,9 @@ func (e *evidence) compare(c *effects.Change, files [][2]string, tests map[strin
 		var now []string
 		for _, f := range files {
 			now = append(now, f[s.n])
+		}
+		if s.onPath, err = effects.WatchPython(s.rec, wt.Dir, now, c.Reached(s.n == 0)); err != nil {
+			return nil, nil, nil, err
 		}
 		for p, b := range s.tree.Lay(now, s.rec, wt.Dir) {
 			over[p] = b
@@ -406,9 +439,9 @@ func (e *evidence) compare(c *effects.Change, files [][2]string, tests map[strin
 			}
 		}
 		s.packages = s.tree.Packages(near)
-		s.mixed = len(s.packages) > 0
+		s.mixed, s.foreign = len(s.packages) > 0, len(tests) > 0
 		if s.mixed && !e.builds(s.wt.Dir, s.packages) {
-			if err := own(s); err != nil {
+			if err := own(s, true); err != nil {
 				return nil, nil, nil, err
 			}
 		}
@@ -417,25 +450,52 @@ func (e *evidence) compare(c *effects.Change, files [][2]string, tests map[strin
 		return nil, nil, nil, errUnreached
 	}
 	prepared := map[*side]bool{}
-	loose := false
+	loose, only := false, ""
 	var run func(s *side) (*effects.Record, error)
 	run = func(s *side) (*effects.Record, error) {
 		if !prepared[s] {
 			prepared[s] = true
+			if err := PreparePython(s.wt.Dir, e.Policy); err != nil {
+				return nil, err
+			}
 			if err := Prepare(s.wt.Dir, e.Modules, e.Policy); err != nil {
 				return nil, err
 			}
 		}
-		res, err := gitx.Run(s.wt.Dir, e.limit(), []string{"CI=true", goFlags(), "PATH=" + filepath.Join(s.wt.Dir, "node_modules", ".bin") + string(os.PathListSeparator) + os.Getenv("PATH")}, "sh", "-c", cmd)
+		env := []string{"CI=true", goFlags()}
+		if s.onPath != "" {
+			env = append(env, "PYTHONPATH="+strings.Trim(s.onPath+string(os.PathListSeparator)+os.Getenv("PYTHONPATH"), string(os.PathListSeparator)), "PYTHONHASHSEED=0",
+				// The tests are only here to exercise the code, so one file that will not load should not stop the others.
+				strings.TrimSpace("PYTEST_ADDOPTS="+os.Getenv("PYTEST_ADDOPTS")+" --continue-on-collection-errors -p seaworthy_limit"), "SEAWORTHY_ONLY="+only)
+		}
+		limit := e.limit()
+		if s.foreign { // what a change mends may be code that never ends, and its new test will find it
+			limit = max(limit/4, time.Minute)
+		}
+		res, err := gitx.Run(s.wt.Dir, limit, append(env, "PATH="+filepath.Join(s.wt.Dir, "node_modules", ".bin")+string(os.PathListSeparator)+os.Getenv("PATH")), "sh", "-c", cmd)
 		if err != nil {
 			return nil, err
+		}
+		if res.TimedOut && s.foreign {
+			if err := own(s, false); err != nil {
+				return nil, err
+			}
+			r, err := effects.Read(s.rec)
+			if err != nil {
+				return nil, err
+			}
+			rest, err := run(s)
+			if err == nil {
+				r.Add(rest)
+			}
+			return r, err
 		}
 		if res.TimedOut {
 			return nil, fmt.Errorf("the tests did not finish within %s while being watched", e.limit())
 		}
 		r, err := effects.Read(s.rec)
 		if err == nil && s.mixed && crashed.MatchString(res.Out+res.Err) { // which ends every test in the package
-			if err := own(s); err != nil {
+			if err := own(s, true); err != nil {
 				return nil, err
 			}
 			rest, err := run(s)
@@ -454,6 +514,9 @@ func (e *evidence) compare(c *effects.Change, files [][2]string, tests map[strin
 				}
 			}
 		}
+		if err == nil && len(r.Loaded) == 0 && r.On && res.Code == 0 {
+			return nil, errUnreached
+		}
 		if err == nil && len(r.Loaded) == 0 {
 			err = fmt.Errorf("nothing could be watched while the tests ran (they ended with code %d: %s)", res.Code, tail(res.Err+res.Out))
 		}
@@ -461,6 +524,16 @@ func (e *evidence) compare(c *effects.Change, files [][2]string, tests map[strin
 	}
 	if before, err = run(sides[0]); err != nil {
 		return nil, nil, nil, fmt.Errorf("on the old code: %w", err)
+	}
+	if len(before.Tests) > 0 {
+		list := make([]string, 0, len(before.Tests))
+		for t := range before.Tests {
+			list = append(list, t)
+		}
+		only = filepath.Join(sides[0].rec, "only")
+		if err := os.WriteFile(only, []byte(strings.Join(list, "\n")), 0o644); err != nil {
+			return nil, nil, nil, err
+		}
 	}
 	extra := [2]map[string][]byte{}
 	extra[0], extra[1] = c.ReplayGo(before)
@@ -486,7 +559,13 @@ func (e *evidence) compare(c *effects.Change, files [][2]string, tests map[strin
 	if strings.Contains(cmd, "vitest") {
 		runner = "vitest"
 	}
+	if strings.HasSuffix(first, ".py") {
+		name = effects.Beside(path.Join(path.Dir(first), "seaworthy_asks"), first, "again")
+	}
 	a, b := c.Replay(before, path.Dir(name), runner)
+	if a == "" && strings.HasSuffix(first, ".py") {
+		a, b = c.ReplayPython(before)
+	}
 	if a != "" {
 		if err := write(sides[0].wt.Dir, map[string][]byte{name: []byte(a)}); err != nil {
 			return nil, nil, nil, err

@@ -224,6 +224,9 @@ func (c Context) on(sha string, over map[string][]byte) ([]criteria.Case, error)
 	if err := write(wt.Dir, over); err != nil {
 		return nil, err
 	}
+	if err := PreparePython(wt.Dir, c.Policy); err != nil {
+		return nil, err
+	}
 	if err := Prepare(wt.Dir, c.Modules, c.Policy); err != nil {
 		return nil, err
 	}

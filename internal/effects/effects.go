@@ -96,6 +96,8 @@ type Record struct {
 	Loaded map[string]bool             // files the tests loaded
 	Funcs  map[string]Func             // by file and name
 	Calls  map[string]map[string]*Seen // function, then what it was given
+	On     bool                        // the recorder ran and says so, whether or not it heard anything
+	Tests  map[string]bool             // tests that call something the change touches, for runners that say which is running
 }
 
 // Func is one watched function.
@@ -116,7 +118,7 @@ func key(file, name string) string { return file + "\x00" + name }
 
 // Read collects what a run wrote, and clears it for the next.
 func Read(dir string) (*Record, error) {
-	r := &Record{map[string]bool{}, map[string]Func{}, map[string]map[string]*Seen{}}
+	r := &Record{Loaded: map[string]bool{}, Funcs: map[string]Func{}, Calls: map[string]map[string]*Seen{}, Tests: map[string]bool{}}
 	fs, err := filepath.Glob(filepath.Join(dir, "out-*.jsonl"))
 	if err != nil {
 		return nil, err
@@ -130,8 +132,9 @@ func Read(dir string) (*Record, error) {
 		sc.Buffer(nil, 8<<20)
 		for sc.Scan() {
 			var l struct {
-				L, D                int
+				L, D, On            int
 				F, N, K, A, J, O, R string
+				T                   string
 				P                   []string
 				W                   bool
 			}
@@ -140,6 +143,10 @@ func Read(dir string) (*Record, error) {
 			}
 			k := key(l.F, l.N)
 			switch {
+			case l.On == 1:
+				r.On = true
+			case l.T != "":
+				r.Tests[l.T] = true
 			case l.L == 1:
 				r.Loaded[l.F] = true
 			case l.D == 1:
@@ -170,6 +177,10 @@ func Read(dir string) (*Record, error) {
 func (r *Record) Add(o *Record) {
 	for f := range o.Loaded {
 		r.Loaded[f] = true
+	}
+	r.On = r.On || o.On
+	for t := range o.Tests {
+		r.Tests[t] = true
 	}
 	for k, f := range o.Funcs {
 		r.Funcs[k] = f
@@ -263,12 +274,16 @@ func (c *Change) Compare(before, again, after *Record) []Move {
 			for _, v := range was.Got {
 				old = v
 			}
+			if checked.MatchString(old) || checked.MatchString(fresh) {
+				continue
+			}
 			if m == nil {
 				m = &Move{File: c.now(file), Name: c.name(name), Edited: c.edited(file, name)}
 				m.Through, m.Root = spots.why(m.File, m.Name), spots.root(m.File, m.Name)
 			}
 			m.Count++
-			if m.Given == "" && m.Before == "" || simpler(was.Given+old+fresh, m.Given+m.Before+m.After) {
+			shows, had := old != fresh, m.Before != m.After // a long answer may differ only after what was kept of it
+			if m.Given == "" && m.Before == "" || shows && !had || shows == had && simpler(was.Given+old+fresh, m.Given+m.Before+m.After) {
 				m.Given, m.Before, m.After = was.Given, old, fresh
 			}
 		}
@@ -292,6 +307,10 @@ func (c *Change) Compare(before, again, after *Record) []Move {
 	return out
 }
 
+// A test may hand its own checks to the code. One that fails there is thrown
+// through the code, and says that the test noticed, not what the code gives.
+var checked = regexp.MustCompile(`^throws (Jest)?Assertion(Error|Failed)?\w*\(`)
+
 func simpler(a, b string) bool { return len(a) < len(b) || len(a) == len(b) && a < b }
 
 func same(a, b map[string]string) bool {
@@ -309,7 +328,7 @@ func same(a, b map[string]string) bool {
 func (c *Change) edited(file, name string) bool {
 	was, is := c.Old.get(file), c.New.get(c.now(file))
 	owner, method, dot := strings.Cut(name, ".")
-	if isGo(file) {
+	if isGo(file) || isPy(file) {
 		owner, dot = name, false
 	}
 	if dot {
@@ -397,6 +416,8 @@ func (c *Change) touched() spread {
 			uses := uses
 			if isGo(f) {
 				uses = usesGo(t.name, path.Dir(f) == path.Dir(t.file))
+			} else if isPy(f) {
+				uses = usesPy(t.name)
 			}
 			for name, d := range parts[f] {
 				if f == t.file && name == t.name || !uses.MatchString(inside(f, name, d.body)) {
@@ -423,6 +444,14 @@ func inside(file, name, body string) string {
 			m = name
 		}
 		return regexp.MustCompile(`^(func (\([^)]*\) )?)?`+regexp.QuoteMeta(m)+`\b`).ReplaceAllString(body, "")
+	}
+	if isPy(file) {
+		_, rest, _ := strings.Cut(body, "\n")
+		first, _, _ := strings.Cut(body, "\n")
+		if m := name[strings.LastIndex(name, ".")+1:]; !strings.Contains(first, "@") {
+			first = regexp.MustCompile(`^(\d+ (?:async )?(?:def|class)? ?)`+regexp.QuoteMeta(m)+`\b`).ReplaceAllString(first, "$1")
+		}
+		return first + "\n" + rest
 	}
 	return strings.TrimPrefix(body, name)
 }
@@ -475,6 +504,36 @@ func (c *Change) Watchable() [][2]string {
 	return out
 }
 
+// Reached lists the functions of one side that the change touches, by file and
+// name. If the body of a class changed, that is all its methods.
+func (c *Change) Reached(old bool) (out [][2]string) {
+	spots := c.touched()
+	for _, f := range c.Watchable() {
+		t, file := c.New, f[1]
+		if old {
+			t, file = c.Old, f[0]
+		}
+		for n, d := range t.decls(file) {
+			if !d.fn {
+				continue
+			}
+			nn := n
+			if old {
+				nn = c.name(n)
+			}
+			_, in := spots[f[1]][nn]
+			if i := strings.LastIndex(nn, "."); !in && i > 0 {
+				_, in = spots[f[1]][nn[:i]]
+			}
+			if in {
+				out = append(out, [2]string{file, n})
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return key(out[i][0], out[i][1]) < key(out[j][0], out[j][1]) })
+	return
+}
+
 func (t *Tree) has(f string) bool { t.load(); return t.set[f] }
 
 // Tests splits a tree's tests into those that load something the change
@@ -486,10 +545,10 @@ func (t *Tree) Tests(changed []string) (near, far []string) {
 		in[f] = true
 	}
 	for _, f := range t.Files {
-		if Test(f) && !skipped.MatchString(f) && (!isGo(f) || codeGo(f)) {
+		if Test(f) && !skipped.MatchString(f) && (!isGo(f) || codeGo(f)) && (!isPy(f) || codePy(f)) {
 			if in[f] {
 				near = append(near, f)
-			} else if !placed.MatchString(f) || runnable.MatchString(f) { // the others may be used by a test that stays
+			} else if isPy(f) || !placed.MatchString(f) || runnable.MatchString(f) { // the others may be used by a test that stays
 				far = append(far, f)
 			}
 		}
@@ -556,7 +615,7 @@ func (c *Change) Replay(r *Record, dir string, runner string) (old, now string) 
 		}
 	}
 	for _, k := range sorted(r.Calls) {
-		if isGo(r.Funcs[k].File) {
+		if f := r.Funcs[k].File; isGo(f) || isPy(f) {
 			continue
 		}
 		ps := r.Funcs[k].Params
@@ -581,7 +640,7 @@ func (c *Change) Replay(r *Record, dir string, runner string) (old, now string) 
 	for _, k := range sorted(r.Funcs) {
 		f := r.Funcs[k]
 		nf, nn := c.now(f.File), c.name(f.Name)
-		if _, in := spots[nf][nn]; !in || isGo(nf) || f.Waits || f.Params == nil || strings.Contains(f.Name, ".") ||
+		if _, in := spots[nf][nn]; !in || isGo(nf) || isPy(nf) || f.Waits || f.Params == nil || strings.Contains(f.Name, ".") ||
 			!exported(c.Old.get(f.File), f.Name) || !exported(c.New.get(nf), nn) ||
 			!c.Old.calculates(f.File, map[string]bool{}) || !c.New.calculates(nf, map[string]bool{}) {
 			continue
@@ -662,6 +721,13 @@ func Beside(stem, like, tag string) string {
 		return stem + "." + tag + s
 	}
 	ext := path.Ext(like)
+	if ext == ".py" { // pytest looks for test_*.py and *_test.py, and wants no two of the same name
+		dir, base := path.Split(strings.TrimSuffix(stem, ext))
+		if tag = strings.ReplaceAll(tag, "-", "_"); !strings.HasPrefix(base, "test_") {
+			base = "test_" + base
+		}
+		return dir + base + "_" + tag + ext
+	}
 	if stem = strings.TrimSuffix(stem, ext); regexp.MustCompile(`^tests?\.`).MatchString(path.Base(like)) { // AVA and Node look for test.js and test-*.js
 		return path.Join(path.Dir(stem), "test-"+tag+ext)
 	}

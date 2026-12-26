@@ -161,7 +161,7 @@ func TestEffectsSaysWhatItCannotFollow(t *testing.T) {
 	if c.Status != model.Unknown || !strings.Contains(c.Summary, "no test reaches") {
 		t.Errorf("no tests: %s", text(c))
 	}
-	c = look(t, shop, map[string]string{"schema.prisma": "model A {}", "main.py": "x = 1", "README.md": "hello", "src/new.js": "export const n = 1;\n"})
+	c = look(t, shop, map[string]string{"schema.prisma": "model A {}", "main.rb": "x = 1", "README.md": "hello", "src/new.js": "export const n = 1;\n"})
 	if c.Status != model.Skipped || len(c.Blind) != 2 {
 		t.Errorf("other files: %s", text(c))
 	}
@@ -316,5 +316,101 @@ func TestEffectsInGoAskMoreThanTheTestsDid(t *testing.T) {
 	x := look(t, goShop, swap("price/price.go", "return int(math.Round(cpm * rate))", "if cpm > 150 {\n\t\treturn 150\n\t}\n\treturn int(math.Round(cpm * rate))"))
 	if s := text(x); !strings.Contains(s, "Half(200) gave 100 and now gives 75") {
 		t.Errorf("no extra question was asked:\n%s", s)
+	}
+}
+
+// The same shop in Python. invoice.py is never edited by the changes below.
+var pyShop = map[string]string{
+	"pytest.ini":        "[pytest]\n",
+	"shop/__init__.py":  "",
+	"shop/price.py":     "RATE = 1.0\n\n\ndef of(cpm, live=False):\n    \"\"\"What an ad costs.\"\"\"\n    if cpm <= 0:\n        return 0\n    return round(cpm * RATE)\n\n\ndef half(cpm):\n    return of(cpm) // 2\n",
+	"shop/invoice.py":   "from shop import price\n\n\nclass Invoice:\n    def __init__(self):\n        self.lines = []\n\n    def add(self, cpm):\n        self.lines.append(cpm)\n\n    def total(self):\n        return sum(price.of(c) for c in self.lines)\n\n\ndef never(views):\n    return price.of(views, True)\n",
+	"shop/far.py":       "def far():\n    return 1\n",
+	"test/test_shop.py": "from shop.invoice import Invoice\nfrom shop.price import half, of\n\n\ndef test_of():\n    of(200)\n    of(100, True)\n    half(10)\n\n\ndef test_invoice():\n    i = Invoice()\n    i.add(40)\n    i.total()\n",
+	"test/test_far.py":  "import os\n\nfrom shop.far import far\n\n\ndef test_far():\n    far()\n    if os.environ.get(\"SW_FAR\"):\n        open(os.environ[\"SW_FAR\"], \"w\").close()\n",
+}
+
+func swapPy(file, old, now string) map[string]string {
+	if !strings.Contains(pyShop[file], old) {
+		panic("no " + old)
+	}
+	return map[string]string{file: strings.Replace(pyShop[file], old, now, 1)}
+}
+
+func needPytest(t *testing.T) {
+	if exec.Command("python3", "-m", "pytest", "--version").Run() != nil {
+		t.Skip("pytest is not installed")
+	}
+}
+
+func TestEffectsInPythonReachPastTheEdit(t *testing.T) {
+	needPytest(t)
+	far := filepath.Join(t.TempDir(), "far")
+	t.Setenv("SW_FAR", far)
+	s := text(look(t, pyShop, swapPy("shop/price.py", "RATE = 1.0", "RATE = 2.0")))
+	for _, want := range []string{"3 functions it does not edit answer differently", "never in shop/invoice.py: it uses what changed, and no test reaches it", "Changing `RATE`", "half(10) gave 5 and now gives 10", "Invoice.total(Invoice{lines: [40]}) gave 40 and now gives 80"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("no %q in\n%s", want, s)
+		}
+	}
+	if _, err := os.Stat(far); err == nil {
+		t.Error("a test that cannot notice the change was run")
+	}
+}
+
+func TestEffectsInPythonStayQuiet(t *testing.T) {
+	needPytest(t)
+	for name, change := range map[string]map[string]string{
+		"written another way": swapPy("shop/price.py", "if cpm <= 0:", "if not cpm > 0:"),
+		"only a comment":      swapPy("shop/price.py", "return 0\n", "return 0  # nothing\n"),
+	} {
+		x := look(t, pyShop, change)
+		if len(x.Findings) > 0 || x.Status == model.Unknown {
+			t.Errorf("%s: %s", name, text(x))
+		}
+	}
+}
+
+func TestEffectsInPythonAskMore(t *testing.T) {
+	needPytest(t)
+	// No old test asks half about 200, but one asks of, whose parameter has the same name.
+	c := swapPy("shop/price.py", "    return round(cpm * RATE)", "    if cpm > 150:\n        return 150\n    return round(cpm * RATE)")
+	if s := text(look(t, pyShop, c)); !strings.Contains(s, "half(200) gave 100 and now gives 75") {
+		t.Errorf("no extra question was asked:\n%s", s)
+	}
+	// And a test that the change brings is asked of the old code too.
+	c = swapPy("shop/price.py", "cpm <= 0", "cpm <= 5")
+	c["test/test_shop.py"] = strings.Replace(pyShop["test/test_shop.py"], "i.add(40)", "i.add(4)", 1)
+	if s := text(look(t, pyShop, c)); !strings.Contains(s, "Invoice.total(Invoice{lines: [4]}) gave 4 and now gives 0") {
+		t.Errorf("the new test was not asked of the old code:\n%s", s)
+	}
+}
+
+func TestEffectsInPythonSayWhenNoTestGetsThere(t *testing.T) {
+	needPytest(t)
+	base := map[string]string{"tools/run.py": "import os\nimport sys\n\n\ndef main():\n    return 1\n"}
+	for f, s := range pyShop {
+		base[f] = s
+	}
+	x := look(t, base, map[string]string{"tools/run.py": strings.Replace(base["tools/run.py"], "return 1", "return 2", 1), "test/test_shop.py": pyShop["test/test_shop.py"] + "\n\ndef test_more():\n    pass\n"})
+	if x.Summary != errUnreached.Error() || !x.Final {
+		t.Errorf("%s", text(x))
+	}
+}
+
+func TestEffectsDoNotWaitForATestThatNeverEnds(t *testing.T) {
+	needPytest(t)
+	// The old code never answers -1. The change mends that, and brings a test for it.
+	base := map[string]string{}
+	for f, s := range pyShop {
+		base[f] = s
+	}
+	base["shop/price.py"] += "\n\ndef down(n):\n    while n != 0:\n        n -= 1\n    return of(1)\n"
+	x := look(t, base, map[string]string{
+		"shop/price.py":     strings.Replace(strings.Replace(base["shop/price.py"], "while n != 0", "while n > 0", 1), "RATE = 1.0", "RATE = 2.0", 1),
+		"test/test_shop.py": "from shop.price import down\n\n\ndef test_down():\n    down(-1)\n\n\n" + base["test/test_shop.py"],
+	})
+	if s := text(x); !strings.Contains(s, "half(10) gave 5 and now gives 10") {
+		t.Errorf("the other tests were not heard:\n%s", s)
 	}
 }

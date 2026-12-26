@@ -554,6 +554,9 @@ func (s *Session) prove(plan *model.Plan, nodes []Node, pick []string, free func
 	}
 	defer done()
 	verify := func() (string, bool) {
+		if err := checks.PreparePython(wt.Dir, s.Policy); err != nil {
+			return err.Error(), false
+		}
 		if err := checks.Prepare(wt.Dir, s.modules, s.Policy); err != nil {
 			return err.Error(), false
 		}

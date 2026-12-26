@@ -1,0 +1,442 @@
+# Seaworthy puts this on the path while it runs a project's tests in a scratch
+# checkout. Python loads it as it starts. It writes down what functions were
+# given and what they gave back. It edits no source, changes no argument and no
+# result, and calls no method that belongs to what it is shown.
+import os
+import sys
+
+
+def _start():
+    import ast
+    import base64
+    import hashlib
+    import json
+    import re
+    import threading
+    import types
+
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(here, "python.json"), encoding="utf-8") as f:
+        plan = json.load(f)
+    root = plan["root"]
+    touched = {tuple(x) for x in plan.get("touched") or []}
+    reached = set()
+    wanted = {os.path.join(root, p): p for p in plan["files"]}
+    NODES, TEXT, CALLS, KEPT, YIELDS = 1500, 400, 4000, 400, 200
+    ENOUGH = 50000  # nodes to look at for one function. A count, not a time, so that every run stops at the same call
+
+    out = [None, None]
+    lock = threading.RLock()
+    seen = set()
+    tallies = {}
+    busy = threading.local()
+
+    def put(line):
+        with lock:
+            if out[0] is None or out[1] != os.getpid():  # a fork writes to a file of its own
+                name = "out-%d-%s.jsonl" % (os.getpid(), base64.b32encode(os.urandom(5)).decode())
+                out[0], out[1] = open(os.path.join(here, name), "a", encoding="utf-8"), os.getpid()
+            out[0].write(json.dumps(line) + "\n")
+            out[0].flush()
+
+    put({"on": 1})  # so that hearing nothing means that nothing was called
+
+    def digest(s):
+        return base64.b64encode(hashlib.sha1(s.encode("utf-8", "surrogatepass")).digest())[:16].decode()
+
+    def cut(s, most=TEXT):
+        s = s.encode("utf-8", "replace").decode()
+        return s if len(s) <= most else s[:most] + "…"
+
+    # ---- what is in a file ----
+
+    def outline(path):
+        """Functions by the line their code starts on: name, parameters, whether they can be called again."""
+        try:
+            with open(path, "rb") as f:
+                tree = ast.parse(f.read())
+        except (OSError, SyntaxError, ValueError):
+            return {}
+        found = {}
+
+        def visit(nodes, prefix):
+            for n in nodes:
+                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    a = n.args
+                    names = [x.arg for x in getattr(a, "posonlyargs", []) + a.args]
+                    plain = not (a.vararg or a.kwarg or a.kwonlyargs)
+                    line = min([n.lineno] + [d.lineno for d in n.decorator_list])
+                    static = any(isinstance(d, ast.Name) and d.id == "staticmethod" for d in n.decorator_list)
+                    found[(line, n.name)] = (prefix + n.name, names, plain, isinstance(n, ast.AsyncFunctionDef), bool(prefix) and not static)
+                elif isinstance(n, ast.ClassDef):
+                    visit(n.body, prefix + n.name + ".")
+                else:
+                    for part in ("body", "orelse", "finalbody"):
+                        visit(getattr(n, part, None) or [], prefix)
+                    for h in getattr(n, "handlers", None) or []:
+                        visit(h.body, prefix)
+
+        visit(tree.body, "")
+        return found
+
+    outlines, codes = {}, {}
+
+    def about(code):
+        """What is known about a piece of running code, or None if it is not to be watched."""
+        try:
+            return codes[code]
+        except KeyError:
+            pass
+        info = None
+        label = wanted.get(code.co_filename) or wanted.get(os.path.realpath(code.co_filename))
+        if label is not None:
+            if code.co_name == "<module>":
+                put({"l": 1, "f": label})
+            else:
+                if label not in outlines:
+                    outlines[label] = outline(os.path.join(root, label))
+                info = outlines[label].get((code.co_firstlineno, code.co_name))
+                if info is not None and getattr(code, "co_qualname", info[0]) != info[0]:
+                    info = None  # a function made inside another
+                if info is not None:
+                    info = (label,) + info
+        codes[code] = info
+        return info
+
+    # ---- showing a value ----
+
+    plainly = object.__getattribute__
+    EMPTY = (None, False, 0, "", b"", (), [], {}, set(), frozenset())
+    SAFE = {
+        "datetime": ("datetime", "date", "time", "timedelta", "timezone"), "decimal": ("Decimal",), "fractions": ("Fraction",),
+        "uuid": ("UUID",), "pathlib": ("PosixPath", "PurePosixPath", "PureWindowsPath", "Path"), "ipaddress": ("IPv4Address", "IPv6Address"),
+        "pathlib._local": ("PosixPath", "PurePosixPath", "PureWindowsPath", "Path"), "zoneinfo": ("ZoneInfo",), "builtins": ("range", "slice", "complex", "ellipsis", "NotImplementedType"),
+    }
+
+    def blank(v):
+        return type(v) in (type(None), bool, int, float, str, bytes, tuple, list, dict, set, frozenset) and not v
+
+    def quote(s):
+        return repr(s) if len(s) <= 20000 else repr(s[:20000]) + digest(repr(s))
+
+    class Walk:
+        def __init__(self):
+            self.n, self.on = 0, set()
+
+        def many(self, vs):
+            parts = []
+            for v in vs:
+                parts.append(self.show(v))
+                if self.n > NODES:
+                    break
+            return ", ".join(parts)
+
+        def pairs(self, items):
+            parts = []
+            for k, v in items:
+                parts.append(self.show(k) + ": " + self.show(v))
+                if self.n > NODES:
+                    break
+            return ", ".join(parts)
+
+        def show(self, v):
+            self.n += 1
+            if self.n > NODES:
+                return "…"
+            t = type(v)
+            if v is None or t in (bool, int, float):
+                return repr(v)
+            if t in (str, bytes):
+                return quote(v)
+            if id(v) in self.on or len(self.on) > 40:
+                return "(itself)" if id(v) in self.on else "…"
+            self.on.add(id(v))
+            try:
+                return self.inner(v, t)
+            finally:
+                self.on.discard(id(v))
+
+        def inner(self, v, t):
+            if t is list:
+                return "[" + self.many(v) + "]"
+            if t is tuple:
+                return "(" + self.many(v) + ("," if len(v) == 1 else "") + ")"
+            if t is dict:  # the body of a class says which line it is on, which any edit above it changes
+                return "{" + self.pairs([(k, x) for k, x in list(v.items()) if not (type(k) is str and k in ("__firstlineno__", "__static_attributes__"))]) + "}"
+            if t in (set, frozenset):
+                return "{" + ", ".join(sorted(self.show(x) for x in list(v)[:NODES])) + "}" if v else "set()"
+            if t is bytearray:
+                return "bytearray(" + quote(bytes(v)) + ")"
+            name, home = t.__name__, t.__module__
+            if name in SAFE.get(home, ()):
+                return repr(v)
+            if t in (types.FunctionType, types.BuiltinFunctionType, types.MethodType):
+                return "function " + str(getattr(v, "__name__", ""))
+            if isinstance(v, type):
+                return "class " + type.__dict__["__name__"].__get__(v)
+            if t is types.ModuleType:
+                return "module"
+            if name in ("list_iterator", "tuple_iterator", "str_iterator", "str_ascii_iterator", "range_iterator") and home == "builtins":
+                r = v.__reduce__()  # looks without taking anything
+                return "iter(" + self.show(r[1][0]) + (", from %s" % r[2] if len(r) > 2 and r[2] else "") + ")" if r[0] is iter else name
+            if home == "_io" and name in ("StringIO", "BytesIO"):
+                return name + "(" + (quote(v.getvalue()) if not v.closed else "closed") + ")"
+            if home == "re" and name == "Pattern":
+                return "re.compile(" + quote(v.pattern) + ")"
+            if home == "re" and name == "Match":
+                return "match " + quote(v.group(0)) + " at %d" % v.start()
+            if home == "numpy" and name == "ndarray":
+                return "array(%s, %s, %s)" % (v.shape, v.dtype, repr(v.tolist()) if v.size <= 60 else digest(repr(v.tobytes())))
+            if home in ("threading", "_thread", "asyncio", "socket", "logging", "concurrent.futures.thread", "unittest.mock") or home.startswith("asyncio."):
+                return name + "{…}"
+            if isinstance(v, BaseException):
+                return name + "(" + self.many(BaseException.args.__get__(v)) + ")"
+            # A class of the project's own: what it holds, less what is not set.
+            head = ""
+            for base, look in ((dict, lambda: "{" + self.pairs(list(dict.items(v))) + "}"), (list, lambda: "[" + self.many(list.__iter__(v)) + "]"),
+                               (tuple, lambda: self.many(tuple.__iter__(v))), (str, lambda: quote(str.__str__(v))), (int, lambda: int.__repr__(v)),
+                               (float, lambda: float.__repr__(v)), (set, lambda: ", ".join(sorted(self.show(x) for x in set.__iter__(v))))):
+                if isinstance(v, base) and issubclass(t, base):
+                    head = look()
+                    break
+            held, known = {}, bool(head)
+            try:
+                d = plainly(v, "__dict__")
+                if type(d) is dict:
+                    held.update(d)
+                    known = True
+            except AttributeError:
+                pass
+            for c in t.__mro__:
+                for n, slot in list(c.__dict__.items()):
+                    if type(slot) is types.MemberDescriptorType and n not in held:
+                        known = True
+                        try:
+                            held[n] = slot.__get__(v)
+                        except AttributeError:
+                            pass
+            if "_name_" in held and "_value_" in held:  # a member of an enum
+                return name + "." + str(held["_name_"])
+            if not known:
+                return name if t is object else name + "{…}"
+            fields = ", ".join("%s: %s" % (n, self.show(x)) for n, x in list(held.items()) if type(n) is str and not blank(x))
+            return name + "{" + ", ".join(x for x in (head, fields) if x) + "}"
+
+    def tidy(s):
+        return s.replace(root, ".") if root in s else s
+
+    looked = [0]
+
+    def showing(vs):
+        parts = []
+        for v in vs:  # each has its own budget, so that a large object does not hide the rest
+            w = Walk()
+            parts.append(w.show(v))
+            looked[0] += w.n
+        return tidy(", ".join(parts))
+
+    def literal(v, depth=0):
+        """The value as Python source, or None if it is not a simple one."""
+        t = type(v)
+        if v is None or t in (bool, int, str, bytes):
+            return repr(v)
+        if t is float:
+            return repr(v) if v == v and abs(v) != float("inf") else None
+        if depth < 3 and t in (list, tuple) and len(v) <= 40:
+            parts = [literal(x, depth + 1) for x in v]
+            if None in parts:
+                return None
+            return "[" + ", ".join(parts) + "]" if t is list else "(" + "".join(p + ", " for p in parts) + ")"
+        if depth < 3 and t is dict and len(v) <= 40:
+            parts = [(literal(k, depth + 1), literal(x, depth + 1)) for k, x in v.items()]
+            return None if any(None in p for p in parts) else "{" + ", ".join("%s: %s" % p for p in parts) + "}"
+        return None
+
+    # ---- calls ----
+
+    pending = {}
+    deaf = set()  # generators no longer listened to
+    VARARGS, VARKEYWORDS, GENERATOR, COROUTINE, ASYNC_GENERATOR = 4, 8, 0x20, 0x80, 0x200
+
+    def arguments(frame, code):
+        n = code.co_argcount + code.co_kwonlyargcount
+        n += bool(code.co_flags & VARARGS) + bool(code.co_flags & VARKEYWORDS)
+        held = frame.f_locals
+        return [held[x] for x in code.co_varnames[:n] if x in held]
+
+    def begin(code, frame):
+        info = about(code)
+        if info is None:
+            return False
+        key = info[0] + "\0" + info[1]
+        t = tallies.get(key)
+        if t is None:
+            t = tallies[key] = [0, set(), 0]
+            ps = info[2][1:] if info[5] else info[2]
+            line = {"d": 1, "f": info[0], "n": info[1], "p": ps if info[3] else None}
+            if info[4] or code.co_flags & ASYNC_GENERATOR:
+                line["w"] = True
+            put(line)
+        if (info[0], info[1]) in touched:  # so that only the tests that get here need to run again
+            test = os.environ.get("PYTEST_CURRENT_TEST", "").rsplit(" (", 1)[0]
+            if test and test not in reached:
+                reached.add(test)
+                put({"t": test})
+        t[0] += 1
+        if t[0] > CALLS or t[2] > ENOUGH:
+            return None if (info[0], info[1]) in touched else False  # still worth hearing who calls it
+        since = looked[0]
+        args = arguments(frame, code)
+        making = info[5] and info[1].endswith(".__init__") and args
+        given = showing(args[1:] if making else args)
+        t[2] += 2 * (looked[0] - since)  # and about as much again when it comes back
+        if given not in t[1]:
+            if len(t[1]) >= KEPT:
+                return True
+            t[1].add(given)
+        again = None
+        if info[3]:
+            parts = [literal(a) for a in (args[1:] if info[5] else args)]
+            if None not in parts:
+                again = json.dumps(parts)
+                if len(again) > 2000:
+                    again = None
+        pending[frame] = (key, info, args, given, again, making, [] if code.co_flags & (GENERATOR | ASYNC_GENERATOR) else None)
+        return True
+
+    def note(p, got):
+        got = tidy(got)
+        k, o = digest(p[3]), digest(got)
+        mark = p[0] + "\0" + k + "\0" + o
+        if mark not in seen:
+            seen.add(mark)
+            line = {"f": p[1][0], "n": p[1][1], "k": k, "a": cut(p[3]), "o": o, "r": cut(got, 3 * TEXT)}
+            if p[4]:
+                line["j"] = p[4]
+            put(line)
+
+    def end(frame, value):
+        p = pending.pop(frame, None)
+        if p is None or p[6] is not None and frame.f_code in deaf:
+            return
+        if p[6] is not None:
+            note(p, "yields " + "[" + ", ".join(p[6]) + "]" + ("" if value is None else " and returns " + showing([value])))
+        elif p[5]:
+            note(p, showing(p[2][:1]))
+        elif value is not None:
+            note(p, showing([value]))
+        else:  # it may have changed what it was handed
+            after = showing(p[2])
+            note(p, "None" if after == p[3] else "changes its input to " + after)
+
+    def handed(frame, value):
+        p = pending.get(frame)
+        if p is not None and p[6] is not None:
+            if len(p[6]) >= YIELDS:
+                pending[frame] = None
+            else:
+                p[6].append(showing([value]))
+
+    def fell(frame, error):
+        p = pending.pop(frame, None)
+        if p is not None and not isinstance(error, GeneratorExit):
+            got = "raises " + showing([error])
+            note(p, got if not p[6] else "yields [" + ", ".join(p[6]) + "] then " + got)
+
+    def guarded(work, *args):
+        if getattr(busy, "on", False):
+            return None
+        busy.on = True
+        try:
+            return work(*args)
+        except Exception:  # nothing in here may reach the tests
+            return None
+        finally:
+            busy.on = False
+
+    if hasattr(sys, "monitoring"):
+        m = sys.monitoring
+        ev = m.events
+        tool = next((i for i in (4, 3, 5) if m.get_tool(i) is None), None)
+        if tool is None:
+            return
+        m.use_tool_id(tool, "seaworthy")
+        frame = sys._getframe
+
+        mine = _start.__code__.co_filename
+        done, handouts = set(), {}
+
+        def start(code, _):
+            if code.co_filename == mine:
+                return m.DISABLE
+            if code in deaf and code.co_flags & (GENERATOR | ASYNC_GENERATOR):
+                return m.DISABLE
+            if guarded(begin, code, frame(1)) is False:
+                if codes.get(code) is not None:
+                    done.add(code)
+                return m.DISABLE
+
+        def back(code, _, value):
+            if codes.get(code) is None or code in done and frame(1) not in pending:
+                return m.DISABLE
+            guarded(end, frame(1), value)
+
+        def give(code, _, value):
+            if codes.get(code) is None or code in done and frame(1) not in pending:
+                return m.DISABLE
+            n = handouts[code] = handouts.get(code, 0) + 1
+            if n > 20000:  # one that hands out millions would take all day to listen to
+                deaf.add(code)
+                return m.DISABLE
+            guarded(handed, frame(1), value)
+
+        def drop(code, _, error):
+            if codes.get(code) is not None:
+                guarded(fell, frame(1), error)
+
+        m.register_callback(tool, ev.PY_START, start)
+        m.register_callback(tool, ev.PY_RETURN, back)
+        m.register_callback(tool, ev.PY_YIELD, give)
+        m.register_callback(tool, ev.PY_UNWIND, drop)
+        m.set_events(tool, ev.PY_START | ev.PY_RETURN | ev.PY_YIELD | ev.PY_UNWIND)
+        return
+
+    import dis
+
+    returns = {dis.opmap[n] for n in ("RETURN_VALUE", "RETURN_CONST") if n in dis.opmap}
+    yields = {dis.opmap[n] for n in ("YIELD_VALUE", "YIELD_FROM") if n in dis.opmap}
+
+    def profile(frame, event, value):
+        code = frame.f_code
+        if event == "call":
+            if codes.get(code, code) is not None and frame not in pending:  # if it is there, it was paused and goes on
+                guarded(begin, code, frame)
+                if frame not in pending and codes.get(code) is not None and code.co_flags & (GENERATOR | COROUTINE | ASYNC_GENERATOR):
+                    pending[frame] = None
+        elif event == "return" and frame in pending:
+            op = code.co_code[frame.f_lasti] if frame.f_lasti >= 0 else -1
+            if op in returns:
+                guarded(end, frame, value)
+            elif op in yields:
+                guarded(handed, frame, value)
+            else:  # an exception, whose value this event does not carry
+                pending.pop(frame, None)
+
+    sys.setprofile(profile)
+    threading.setprofile(profile)
+
+
+try:
+    _start()
+except Exception as e:
+    sys.stderr.write("seaworthy could not watch: %r\n" % (e,))
+
+# If the machine has one of these of its own, it still runs.
+try:
+    import importlib.machinery as _m
+    _s = _m.PathFinder.find_spec("sitecustomize", [p for p in sys.path if os.path.abspath(p or ".") != os.path.dirname(os.path.abspath(__file__))])
+    if _s and _s.origin and _s.origin != __file__:
+        with open(_s.origin, "rb") as _f:
+            exec(compile(_f.read(), _s.origin, "exec"), {"__name__": "sitecustomize", "__file__": _s.origin})
+except Exception:
+    pass

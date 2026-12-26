@@ -17,10 +17,10 @@ import (
 // something that runs, and not only code for others to use.
 var starts = map[string]string{
 	".go": `^package main$`,
-	".py": `^[[:space:]]*(from|import) (flask|django|fastapi|starlette|aiohttp|tornado|sanic|bottle|falcon|celery|uvicorn|gunicorn|grpc|boto3|sqlalchemy|psycopg2?|pymongo|redis)([. ]|$)|^if __name__ ==`,
+	".py": `^[[:space:]]*(from|import) (flask|django|fastapi|starlette|aiohttp|tornado|sanic|bottle|falcon|celery|uvicorn|gunicorn|grpc|boto3|sqlalchemy|psycopg2?|pymongo|redis)([. ]|$)`,
 }
 
-var aside = regexp.MustCompile(`(^|/)([._]?examples?|testdata|tests?|docs?|tools?|scripts?|hack|internal/tools|generator|gen|bench(marks?)?|vendor)/|_test\.go$|(^|/)(test_[^/]*|conftest|setup|noxfile)\.py$`)
+var aside = regexp.MustCompile(`(^|/)([._]?examples?|testdata|tests?|docs?|tools?|scripts?|hack|internal/tools|generator|gen|bench(marks?)?|perf(ormance)?|vendor)/|_test\.go$|(^|/)(test_[^/]*|conftest|setup|noxfile)\.py$`)
 
 // library says whether a file belongs to a repository that nothing can start:
 // there is no server to try, only functions to call.

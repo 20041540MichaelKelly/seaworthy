@@ -18,14 +18,15 @@ type Tree struct {
 	Files []string
 	Read  func(string) string
 
-	set   map[string]bool
-	edges map[string][]string
-	users map[string][]string // edges, the other way round
-	pkgs  map[string]string   // workspace package name to directory
-	alias []alias
-	text  map[string]string
-	mods  []module // Go modules, deepest first
-	parts map[string]map[string]decl
+	set    map[string]bool
+	edges  map[string][]string
+	users  map[string][]string // edges, the other way round
+	pkgs   map[string]string   // workspace package name to directory
+	alias  []alias
+	text   map[string]string
+	mods   []module // Go modules, deepest first
+	parts  map[string]map[string]decl
+	dotted map[string]string // Python files, by the name they are imported by
 }
 
 type alias struct{ under, prefix, suffix, target string }
@@ -46,17 +47,20 @@ var (
 
 // Code reports whether a path is source this package can follow.
 func Code(p string) bool {
-	return codeGo(p) || source.MatchString(p) && !declared.MatchString(p) && !skipped.MatchString(p)
+	return codeGo(p) || codePy(p) || source.MatchString(p) && !declared.MatchString(p) && !skipped.MatchString(p)
 }
 
 // Test reports whether a path is a test a runner would pick up.
 func Test(p string) bool {
-	return runnable.MatchString(p) || strings.HasSuffix(p, "_test.go") || placed.MatchString(p) && !support.MatchString(p) && !declared.MatchString(p)
+	return runnable.MatchString(p) || strings.HasSuffix(p, "_test.go") || pyTest.MatchString(p) || placed.MatchString(p) && !support.MatchString(p) && !declared.MatchString(p)
 }
 
 func watched(p string) bool {
 	if isGo(p) {
 		return codeGo(p) && !Test(p) && !encoded.MatchString(p)
+	}
+	if isPy(p) {
+		return watchedPy(p)
 	}
 	return Code(p) && !Test(p) && !testish.MatchString(p)
 }
@@ -102,8 +106,9 @@ func (t *Tree) load() {
 		return strings.Count("/"+t.mods[i].dir, "/") > strings.Count("/"+t.mods[j].dir, "/") || t.mods[j].dir == "." && t.mods[i].dir != "."
 	})
 	t.goEdges()
+	t.pyEdges()
 	for _, f := range t.Files {
-		if !Code(f) || isGo(f) {
+		if !Code(f) || isGo(f) || isPy(f) {
 			continue
 		}
 		for _, m := range imported.FindAllStringSubmatch(comments.ReplaceAllString(t.get(f), "$1"), -1) {
@@ -317,6 +322,9 @@ func (t *Tree) Calculates(f string) bool {
 	if isGo(f) {
 		return t.calculatesGo(path.Dir(f), map[string]bool{})
 	}
+	if isPy(f) {
+		return t.calculatesPy(f, map[string]bool{})
+	}
 	return t.calculates(f, map[string]bool{})
 }
 
@@ -331,6 +339,8 @@ func (t *Tree) decls(f string) map[string]decl {
 	}
 	if isGo(f) {
 		t.parts[f] = splitGo(text)
+	} else if isPy(f) {
+		t.parts[f] = splitPy(text)
 	} else {
 		t.parts[f] = split(text)
 	}
@@ -338,9 +348,9 @@ func (t *Tree) decls(f string) map[string]decl {
 }
 
 // owner is the declaration a function belongs to. A JavaScript method is part
-// of its class. A Go method stands on its own.
+// of its class. A Go or Python method stands on its own.
 func owner(file, name string) string {
-	if isGo(file) {
+	if isGo(file) || isPy(file) {
 		return name
 	}
 	o, _, _ := strings.Cut(name, ".")
@@ -355,6 +365,9 @@ func Bare(p, text string) string {
 			return ""
 		}
 		return bareGo(text)
+	}
+	if isPy(p) {
+		return barePy(text)
 	}
 	if !source.MatchString(p) || strings.Contains(text, "@ts-") || strings.Contains(text, "webpack") || strings.Contains(text, "@__PURE__") {
 		return ""

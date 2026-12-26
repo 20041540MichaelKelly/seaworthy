@@ -207,10 +207,13 @@ func changed(c Context) (now, had []vuln.Hit, asked map[string]bool, err error) 
 	if len(a)+len(b) == 0 {
 		return
 	}
-	if now, err = src.Lookup(a); err != nil {
-		return
+	if now, err = src.Lookup(a); err == nil {
+		had, err = src.Lookup(b)
 	}
-	if had, err = src.Lookup(b); err != nil {
+	if err != nil {
+		if len(added) == 0 { // it only takes packages away, so all this could have told is what that mends
+			return nil, nil, asked, nil
+		}
 		return
 	}
 	for _, p := range a {
