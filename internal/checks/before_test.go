@@ -3,10 +3,15 @@
 package checks
 
 import (
+	"fmt"
+	"net"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/20041540MichaelKelly/seaworthy/internal/criteria"
 	"github.com/20041540MichaelKelly/seaworthy/internal/model"
+	"github.com/20041540MichaelKelly/seaworthy/internal/policy"
 )
 
 const redTest = `package ads
@@ -80,5 +85,46 @@ func TestAMissingPackageHereIsNotAFailingTest(t *testing.T) {
 	base := map[string]string{"go.mod": "module ads\n\ngo 1.22\n", "rules.go": rulesGo, "red_test.go": redTest}
 	if x := judge(t, base, map[string]string{"rules.go": rulesGo + "\nvar x = 1\n"})["tests"]; x.Status != model.Pass {
 		t.Errorf("%s %+v", x.Status, x.Findings)
+	}
+}
+
+// Three suites that want the same port, run side by side: two of them fail for
+// it. Neither may be read as a test that broke, or as one that was broken before.
+func TestSuitesThatWantTheSamePort(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Skip(err)
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	l.Close()
+	suite := func(want int) string {
+		return fmt.Sprintf(`import test from 'node:test'; import assert from 'node:assert'; import net from 'node:net'; import { price } from './price.js';
+test('it listens', async () => { const s = net.createServer(); await new Promise((ok, no) => s.once('error', no).listen(%d, '127.0.0.1', ok)); await new Promise((r) => setTimeout(r, 1200)); s.close(); });
+test('price', () => assert.equal(price(1), %d));
+`, port, want)
+	}
+	repo, sha := history(t,
+		map[string]string{"package.json": `{"type":"module","scripts":{"test":"node --test"}}`, "price.js": "export const price = (n) => n * 100;\n", "price.test.js": suite(100)},
+		map[string]string{"price.js": "export const price = (n) => n * 120;\n", "price.test.js": suite(120)})
+	pol := policy.Default()
+	pol.Detect(func(f string) ([]byte, bool) { return repo.Show(sha[0], f) })
+	files, _ := repo.Changed(sha[0], sha[1])
+	r, err := (&evidence{Context: Context{Repo: repo, Base: sha[0], Head: sha[1], Policy: pol, Now: time.Now()}, files: files}).tested()
+	if err != nil {
+		t.Fatal(err)
+	}
+	say := func(cs []criteria.Case) string {
+		m := map[string]string{}
+		for _, c := range cs {
+			for _, n := range []string{"it listens", "price"} {
+				if strings.HasSuffix(c.Name, n) {
+					m[n] = c.State
+				}
+			}
+		}
+		return m["it listens"] + " " + m["price"]
+	}
+	if got := say(r.before) + ", " + say(r.after) + ", " + say(r.original); got != "pass pass, pass pass, pass fail" {
+		t.Errorf("before, after, original: %s", got)
 	}
 }
