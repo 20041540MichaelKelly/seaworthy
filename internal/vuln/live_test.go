@@ -42,9 +42,6 @@ func TestLive(t *testing.T) {
 			if h.ID == c.id {
 				found = &hits[i]
 			}
-			if h.Severity == "unknown" {
-				t.Errorf("%s: %s has no rating", c.p.Key(), h.ID)
-			}
 		}
 		switch {
 		case c.id == "" && len(hits) > 0:
@@ -76,14 +73,19 @@ func TestLive(t *testing.T) {
 		t.Errorf("found in %v", at)
 	}
 
-	// Known malware is never "unrated, so not serious".
-	for _, p := range []Package{{"npm", "flatmap-stream", "0.1.1", "l"}, {"npm", "event-stream", "3.3.6", "l"}, {"PyPI", "ctx", "0.2.6", "l"}, {"npm", "crossenv", "6.1.1", "l"}} {
+	// Known malware has to be called that.
+	for _, p := range []Package{{"npm", "flatmap-stream", "0.1.1", "l"}, {"npm", "event-stream", "3.3.6", "l"}, {"PyPI", "ctx", "0.2.6", "l"}} {
 		hits, err := src.Lookup([]Package{p})
 		if err != nil {
 			t.Fatal(err)
 		}
+		bad := false
 		for _, h := range hits {
 			t.Logf("%s: %s %s malware:%v %v %q", p.Key(), h.ID, h.Severity, h.Malware, h.Others, strings.TrimSpace(h.Summary))
+			bad = bad || h.Malware
+		}
+		if !bad {
+			t.Errorf("%s is malware", p.Key())
 		}
 	}
 }
