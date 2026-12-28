@@ -193,7 +193,7 @@ Changing `clearingPrice` also changes `invoiceCpm`, which it does not edit
 
 It works for JavaScript, TypeScript, Go and Python, and needs no setup. It has been tried with Node's own test runner, Vitest, Jest, Mocha, AVA, `go test` and pytest.
 
-In Python, a test that has not finished after 20 seconds is stopped, and when the end of a very long answer differs, it is listed as not checked, because there is nothing short to show you.
+When an answer is long, it names the part that moved instead of printing it all: `spec.argnames was ('arg',) and is now ('cls', 'arg')`. If only the end of a very long one differs, that is listed as not checked, because there is nothing short to show you. In Python, a test that has not finished after 20 seconds is stopped.
 
 **It finds these in real projects.** In June 2025, [a commit to spf13/cast](https://github.com/spf13/cast/commit/c6df2d8) called "chore: improve map cast functions" passed its tests and was released. Asked about that commit, this check says, among other things:
 
@@ -219,6 +219,7 @@ Seaworthy looks up every package version a change adds or upgrades, direct and i
 - Only what the change **brings in** counts against it. A problem that was already there does not block unrelated work.
 - Known malware always blocks. So do made-up packages, very new ones, and ones that start running code on install.
 - If the database cannot be reached, the answer is "not proven", not a pass.
+- Go's own records give no rating. Seaworthy looks for one in the records GitHub and the CVE list keep of the same problem. If there is none yet, it is raised for a person.
 
 **`seaworthy scan` covers everything already in use.** A package that was safe when it was merged can have a hole published next month. The daily workflow runs the scan, and keeps one GitHub issue up to date: opened when there is something to fix, closed when there is not.
 
@@ -299,6 +300,8 @@ seaworthy check             # the branch you are on, once it is fixed
 seaworthy rulings           # what has been ruled here, and whether your code keeps it
 ```
 
+**Slow test suites are run side by side.** Each run has its own copy of the code. Tests that turn out not to like that, because they want the same port for instance, are run again one at a time, and it does not count against the change.
+
 **Only what moved is run again.** On a two-core machine, the demo's seventeen branches took just over 3 minutes the first time and 48 seconds when one of them had changed. The answer is the same each time.
 
 - An old answer is used only if everything behind it is the same: both commits, the policy, the ticket, the installed packages, the tools and the day. `--fresh` runs everything.
@@ -324,7 +327,7 @@ At a company, copy this repository into your organisation and pass `--from YOUR-
 
 For one page across many repositories, collect their `plan.json` files and run `seaworthy board */plan.json`.
 
-> **Status:** the plugin has been run in real Claude Code sessions with a stand-in for the model, which shows that everything fires, is delivered and stops when it should. How well Claude judges what is worth asking has not been measured there. The action is run on GitHub for each pull request to this repository, on a small project. The workflows that `init` writes have judged two live pull requests, [one ready](https://github.com/20041540MichaelKelly/seaworthy/pull/12) and [one stopped](https://github.com/20041540MichaelKelly/seaworthy/pull/13). There the plan was started by a label, because the demo was not on the default branch, so its own triggers are still untried. The daily scan has not run live, and the Jira reader and the OSV lookup have been tested against stand-in servers, not the real ones. Try it on one quiet repository first, without requiring the status.
+> **Status:** the plugin has been run in real Claude Code sessions with a stand-in for the model, which shows that everything fires, is delivered and stops when it should. How well Claude judges what is worth asking has not been measured there. The action is run on GitHub for each pull request to this repository, on a small project. The workflows that `init` writes have judged two live pull requests, [one ready](https://github.com/20041540MichaelKelly/seaworthy/pull/12) and [one stopped](https://github.com/20041540MichaelKelly/seaworthy/pull/13). There the plan was started by a label, because the demo was not on the default branch, so its own triggers are still untried. The vulnerability lookup is run against the real OSV database for each pull request to this repository. The daily scan has not run live, and the Jira reader has been tested against a stand-in server, not the real one. Try it on one quiet repository first, without requiring the status.
 
 ## Policy
 
