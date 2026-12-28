@@ -29,6 +29,7 @@ func TestLive(t *testing.T) {
 		{Package{"PyPI", "jinja2", "2.10", "uv.lock"}, "CVE-2019-10906", "high", "2.10.1"},
 		{Package{"PyPI", "iniconfig", "2.0.0", "uv.lock"}, "", "", ""},
 		{Package{"Go", "golang.org/x/text", "0.3.5", "go.mod"}, "CVE-2021-38561", "high", "0.3.7"},
+		{Package{"Go", "github.com/tidwall/match", "1.2.2", "go.mod"}, "", "", ""},
 		{Package{"Go", "golang.org/x/crypto", "0.0.0-20200622213623-75b288015ac9", "go.mod"}, "CVE-2020-29652", "high", "0.0.0-20201216223049-8b5274cf687f"},
 		{Package{"npm", "a-package-nobody-has-made-7f3a", "1.0.0", "package-lock.json"}, "", "", ""},
 	} {
