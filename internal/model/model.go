@@ -79,6 +79,7 @@ type Check struct {
 // Checks in the order they are reported, and the question each one answers.
 var Questions = []struct{ Name, Ask string }{
 	{"security", "Is what it brings in safe?"},
+	{"review", "What would a careful reviewer spot?"},
 	{"tests", "Do its tests prove it works?"},
 	{"effects", "What else did it change?"},
 	{"trial", "Does it work when it is really run?"},
@@ -118,6 +119,7 @@ type PR struct {
 	Verdict Status    `json:"verdict"`
 	Checks  []Check   `json:"checks"`
 	Again   bool      `json:"again,omitempty"` // unchanged since an earlier run, so only security was looked up again
+	Quick   bool      `json:"quick,omitempty"` // only what can be answered without running anything
 }
 
 // Report is what `check` writes for one pull request.
@@ -334,7 +336,18 @@ type Scan struct {
 	At       time.Time      `json:"at"`
 	Packages map[string]int `json:"packages"` // how many, by ecosystem
 	Findings []Finding      `json:"findings"`
-	Files    [][]string     `json:"files"` // the lockfiles behind each finding
+	Files    [][]string     `json:"files"`           // the lockfiles behind each finding
+	Doors    []Finding      `json:"doors,omitempty"` // ways into the app that do not ask who is calling
+}
+
+// Open counts the ways in that nobody has accepted.
+func (s *Scan) Open() (n int) {
+	for _, f := range s.Doors {
+		if f.Waived == "" {
+			n++
+		}
+	}
+	return
 }
 
 // Count says how many findings are serious enough to block, and how many are not.

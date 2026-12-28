@@ -258,6 +258,9 @@ func OneText(w io.Writer, p *model.PR, colour bool) {
 		}
 	}
 	fmt.Fprintf(w, "\n%s\n", k.c("1", Verdict(p)))
+	if p.Quick {
+		fmt.Fprintln(w, k.c("2", "This was the quick look, which runs nothing. Leave out --quick to have its tests run and judged too."))
+	}
 	if p.Again {
 		fmt.Fprintln(w, k.c("2", "Unchanged since an earlier run today, so only security was asked again. --fresh runs everything."))
 	}
@@ -286,6 +289,14 @@ func Effects(w io.Writer, title string, c *model.Check, colour bool) {
 
 // Verdict is one pull request's result in one sentence.
 func Verdict(p *model.PR) string {
+	if n := len(p.Problems(model.Warn)); p.Quick && p.Verdict == model.Pass {
+		return "Nothing wrong at first sight."
+	} else if p.Quick && p.Verdict == model.Warned {
+		if n == 1 {
+			return "1 thing to look at, at first sight."
+		}
+		return fmt.Sprintf("%d things to look at, at first sight.", n)
+	}
 	switch p.Verdict {
 	case model.Pass:
 		return "Ready on its own."
@@ -314,4 +325,24 @@ func at(f model.Finding) string {
 		return fmt.Sprintf("%s:%d", f.File, f.Line)
 	}
 	return f.File
+}
+
+// Annotate has GitHub show each finding on the line it is about, next to the
+// change itself. It shows ten of each kind and drops the rest. What a quick
+// look has shown there already can be left out.
+func Annotate(w io.Writer, p *model.PR, looked bool) {
+	early := map[string]bool{"rules": true, "security": true, "review": true}
+	val := strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A")
+	key := strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A", ":", "%3A", ",", "%2C")
+	for _, lv := range []model.Level{model.Block, model.Open, model.Warn} {
+		kind := map[model.Level]string{model.Block: "error", model.Open: "warning", model.Warn: "warning"}[lv]
+		n := 0
+		for _, f := range p.Problems(lv) {
+			if f.File == "" || n == 10 || looked && early[f.Check] {
+				continue
+			}
+			n++
+			fmt.Fprintf(w, "::%s file=%s,line=%d,title=%s::%s\n", kind, key.Replace(f.File), max(1, f.Line), key.Replace("Seaworthy: "+f.Title), val.Replace(strings.TrimSpace(f.Detail+"\n"+f.Fix)))
+		}
+	}
 }

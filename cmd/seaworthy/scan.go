@@ -15,7 +15,8 @@ import (
 
 // scanCmd looks up every package the base branch has locked. Pull requests
 // are only asked about what they bring in, so this is what notices a problem
-// published after a package was merged.
+// published after a package was merged. It also looks for ways into the app
+// that do not ask who is calling, which it does by reading and not by trying.
 func scanCmd(args []string) (int, error) {
 	fs, c := flags("scan"), common{}
 	c.add(fs)
@@ -36,6 +37,9 @@ func scanCmd(args []string) (int, error) {
 	defer done()
 	r, err := checks.Scan(s.Repo, s.BaseSHA, s.Policy, nil, s.Now)
 	if err != nil {
+		return 2, err
+	}
+	if err := checks.Doors(s.Repo, r, s.Policy, s.Now); err != nil {
 		return 2, err
 	}
 	r.Repo, r.Branch = *name, c.base
@@ -61,7 +65,7 @@ func scanCmd(args []string) (int, error) {
 		if err != nil {
 			return 2, err
 		}
-		if err := g.Issue(render.ScanTitle(r), md, bad+rest == 0); err != nil {
+		if err := g.Issue(render.ScanTitle(r), md, bad+rest+r.Open() == 0); err != nil {
 			return 2, fmt.Errorf("the scan finished, but its issue could not be updated: %w", err)
 		}
 	}

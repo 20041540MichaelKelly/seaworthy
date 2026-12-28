@@ -42,6 +42,13 @@ runs:
       env: { SEAWORTHY_TOOLS_TOKEN: "${{ inputs.tools-token }}" }
       # A tool that cannot be fetched is reported as "not proven" by its own check.
       run: '"$RUNNER_TEMP/seaworthy-bin" setup || true'
+    # What needs nothing run is shown on the changed lines within a minute. The
+    # full check below says it again in its report, and decides.
+    - name: Quick look
+      if: inputs.command == 'check'
+      shell: bash
+      env: { BASE: "${{ inputs.base }}", HEAD_SHA: "${{ inputs.head }}", ORG: "${{ inputs.company-policy }}" }
+      run: 'GITHUB_STEP_SUMMARY= "$RUNNER_TEMP/seaworthy-bin" check --quick --base "$BASE" --head "$HEAD_SHA" --company-policy "$ORG" || true; echo "SEAWORTHY_LOOKED=1" >> "$GITHUB_ENV"'
     - name: Read the ticket
       if: inputs.command == 'tickets' && inputs.jira-url != ''
       shell: bash
