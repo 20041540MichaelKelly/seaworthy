@@ -29,9 +29,9 @@ type proof struct {
 }
 
 type proofItem struct {
-	Path, What, Fix, Before, After string
-	Line                           int
-	Table                          []sample
+	Path, What, Fix, Before, After, Output string
+	Line                                   int
+	Table                                  []sample
 }
 
 // sample is one call on the old code and on the new.
@@ -90,6 +90,9 @@ func (p *proof) findings(check string) (out []model.Finding) {
 				if len(f.Table) > 0 {
 					d = examples(f.Table, 2)
 				}
+				if d == "" && (g.ID == "tests" || g.ID == "commands") {
+					d = telling(f.Output)
+				}
 				out = append(out, model.Finding{Rule: g.ID, Level: lv, File: f.Path, Line: f.Line, Title: strings.TrimSuffix(f.What, "."), Detail: d, Fix: f.Fix})
 			}
 		}
@@ -103,6 +106,34 @@ func (p *proof) findings(check string) (out []model.Finding) {
 		add(g.Warnings, model.Warn)
 	}
 	return
+}
+
+// blames marks the lines in which test runners, compilers and linters say what went wrong.
+var blames = regexp.MustCompile(`(?i)^\s*(not ok \d|[✕✖✗✘×●]|FAIL(ED)?\b|--- FAIL|E\s{2,}\S|\w*Error\b.*:|.*\berror(\[| TS\d|:))`)
+
+// telling picks the part of a command's output that says what went wrong.
+func telling(out string) string {
+	var said []string
+	last, seen := "", map[string]bool{}
+	for _, l := range strings.Split(colour.ReplaceAllString(out, ""), "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" {
+			continue
+		}
+		last = l
+		if blames.MatchString(l) && !seen[l] && len(said) < 3 {
+			said, seen[l] = append(said, l), true
+		}
+	}
+	if len(said) == 0 {
+		said = []string{last}
+	}
+	for i, l := range said {
+		if r := []rune(l); len(r) > 200 {
+			said[i] = string(r[:200]) + "…"
+		}
+	}
+	return strings.Join(said, " | ")
 }
 
 func examples(t []sample, n int) string {
@@ -208,6 +239,8 @@ func tests(e *evidence) model.Check {
 	}
 	return out
 }
+
+var colour = regexp.MustCompile("\x1b\\[[0-9;]*[A-Za-z]")
 
 var setting = regexp.MustCompile(`^(seaworthy\.json|\.github/workflows/[^/]+\.ya?ml|(.*/)?\.exhibit/(app\.json|\.gitignore))$`)
 

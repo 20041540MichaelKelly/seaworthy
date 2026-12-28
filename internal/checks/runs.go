@@ -61,6 +61,13 @@ func (e *evidence) work() (r runs, err error) {
 			}
 		}
 	}
+	if e.known(r, over) {
+		return r, nil
+	}
+	with := e.Context
+	if p := e.narrow(r, over); p != nil {
+		with.Policy, with.Shared = p, nil // a part of the tests is no use to the next pull request
+	}
 	// The three are run at the same time, each in its own checkout. Tests that
 	// cannot run beside each other fail for it, all but one, so a failure that not
 	// all of them had is not believed until that run has been done again alone.
@@ -68,18 +75,18 @@ func (e *evidence) work() (r runs, err error) {
 	var others sync.WaitGroup
 	start := func(cs *[]criteria.Case, err *error, sha string, over map[string][]byte) {
 		others.Add(1)
-		go func() { defer others.Done(); *cs, *err = e.on(sha, over) }()
+		go func() { defer others.Done(); *cs, *err = with.on(sha, over) }()
 	}
 	start(&r.after, &after, e.Head, ruled)
 	if len(over) > 0 {
 		start(&r.original, &original, e.Head, over)
 	}
-	r.before, err = e.Shared.onBase(e.Base, func() ([]criteria.Case, error) {
+	r.before, err = with.Shared.onBase(e.Base, func() ([]criteria.Case, error) {
 		old := ruledTests(e.Repo, e.Base)
-		cs, err := e.on(e.Base, old)
+		cs, err := with.on(e.Base, old)
 		others.Wait()
 		if err != nil || some(cs, r.after) || len(over) > 0 && some(cs, r.original) {
-			return e.on(e.Base, old)
+			return with.on(e.Base, old)
 		}
 		return cs, nil
 	})
@@ -88,18 +95,62 @@ func (e *evidence) work() (r runs, err error) {
 		return r, fmt.Errorf("on the base branch: %w", err)
 	}
 	if after != nil || some(r.after, r.before) || len(over) > 0 && some(r.after, r.original) {
-		if r.after, err = e.on(e.Head, ruled); err != nil {
+		if r.after, err = with.on(e.Head, ruled); err != nil {
 			return r, err
 		}
 	}
 	if len(over) == 0 {
 		r.original = r.after
 	} else if original != nil || some(r.original, r.after) || some(r.original, r.before) {
-		if r.original, err = e.on(e.Head, over); err != nil {
+		if r.original, err = with.on(e.Head, over); err != nil {
 			return r, fmt.Errorf("with the original tests: %w", err)
 		}
 	}
 	return r, nil
+}
+
+// known says whether Watertight has already settled all that these runs could
+// tell. It has when every test passes, and so do the ones this change edited as
+// they were before. What is left to learn is which test keeps which promise, so
+// that is asked only where promises are kept.
+func (e *evidence) known(r runs, over map[string][]byte) bool {
+	return e.said("tests") == "pass" && len(e.Policy.Projects()) == 0 &&
+		(len(over) == 0 || e.said("locked") == "pass" && len(r.renamed)+len(r.lost)+len(r.moved) == 0)
+}
+
+// said is how one of Watertight's questions came out.
+func (e *evidence) said(gate string) string {
+	if e.proof != nil {
+		for _, g := range e.proof.Gates {
+			if g.ID == gate {
+				return g.Status
+			}
+		}
+	}
+	return ""
+}
+
+var (
+	runnable = regexp.MustCompile(`\.(test|spec)\.[cm]?[jt]sx?$|(^|/)test_[^/]+\.py$|_test\.py$`)
+	takes    = regexp.MustCompile(`^(npx --no-install vitest run --reporter=junit |python3 -m pytest -q --junitxml=)`) // files to run, at the end
+)
+
+// narrow returns a policy that runs only the edited test files, for when every
+// test is known to pass and what is left to learn is which of the edited ones
+// would not have. It returns nil when others could be affected too.
+func (e *evidence) narrow(r runs, over map[string][]byte) *policy.Policy {
+	if e.said("tests") != "pass" || len(e.Policy.Projects()) > 0 || len(over) == 0 || len(r.renamed)+len(r.lost)+len(r.moved) > 0 || !takes.MatchString(e.Policy.Results.Run) {
+		return nil
+	}
+	p, res := *e.Policy, *e.Policy.Results
+	for _, f := range keys(over) {
+		if over[f] == nil || !runnable.MatchString(f) {
+			return nil
+		}
+		res.Run += " '" + strings.ReplaceAll(f, "'", `'\''`) + "'"
+	}
+	p.Results = &res
+	return &p
 }
 
 // some says whether something fails in one run that did not fail in the other.
