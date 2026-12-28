@@ -190,6 +190,26 @@ func (g *page) within(n int) bool {
 	return false
 }
 
+// around finds the function a line is in: the innermost, if several are.
+func (g *page) around(n int) *function {
+	var in *function
+	for i, f := range g.functions() {
+		if n >= f.line && n <= f.line+strings.Count(f.body, "\n") && (in == nil || f.line >= in.line) {
+			in = &g.funcs[i]
+		}
+	}
+	return in
+}
+
+// tested says whether what a line reads is looked at in the next few.
+func (g *page) tested(n int) bool {
+	m := regexp.MustCompile(`\b(?:const|let|var)?\s*(\w+)\s*(?::[^=]+)?=`).FindStringSubmatch(g.lines[n-1])
+	if m == nil {
+		return false
+	}
+	return regexp.MustCompile(`\bif\b[^\n]*\b` + regexp.QuoteMeta(m[1]) + `\b`).MatchString(strings.Join(g.lines[n:min(n+4, len(g.lines))], "\n"))
+}
+
 func (g *page) function(name string) *function {
 	for i, f := range g.functions() {
 		if f.name == name {
@@ -267,6 +287,12 @@ func inside(dir, p string) bool { return dir == "." || strings.HasPrefix(p, dir+
 func plural(n int, one string) string {
 	if n == 1 {
 		return "1 " + one
+	}
+	switch {
+	case strings.HasSuffix(one, "y"):
+		one = strings.TrimSuffix(one, "y") + "ie"
+	case strings.HasSuffix(one, "s"):
+		one += "e"
 	}
 	return fmt.Sprintf("%d %ss", n, one)
 }

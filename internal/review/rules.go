@@ -38,9 +38,12 @@ var (
 	envLine  = regexp.MustCompile(`(?i)^\s*(?:export\s+)?(\w*(?:SECRET|TOKEN|PASSWORD|PRIVATE|SERVICE_ROLE|API_?KEY)\w*)\s*=\s*['"]?([^\s'"#]{12,})`)
 	dressed  = regexp.MustCompile(`(?i)\b(\w*(?:secret|api_?key|apikey|access_?token|auth_?token|passwd|password|private_?key)\w*)['"]?\s*[:=]\s*['"]([\w+/=.-]{20,})['"]`)
 	unread   = regexp.MustCompile(`(^|/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock|[^/]*\.(lock|sum|svg|map|snap|ipynb))$`)
-	exposed  = regexp.MustCompile(`\b((?:NEXT_PUBLIC|PUBLIC|VITE|REACT_APP|EXPO_PUBLIC|NUXT_PUBLIC|GATSBY)_\w*(?:SECRET|SERVICE_ROLE|SERVICE_KEY|PRIVATE|PASSWORD|ADMIN_KEY)\w*)\b`)
+	exposed  = regexp.MustCompile(`\b((?:NEXT_PUBLIC|PUBLIC|VITE|REACT_APP|EXPO_PUBLIC|NUXT_PUBLIC|GATSBY)_\w*(?:SECRET|SERVICE_ROLE|SERVICE_KEY|PRIVATE|PASSWORD|ADMIN_KEY|(?:OPENAI|ANTHROPIC|CLAUDE|GEMINI|GROQ|MISTRAL|COHERE|DEEPSEEK|OPENROUTER|REPLICATE|ELEVENLABS|SENDGRID|RESEND|TWILIO|HUGGINGFACE|PERPLEXITY)\w*_(?:KEY|TOKEN))\w*)\b`)
 	everyone = "Anyone who can see this repository has it, and taking it out later leaves it in the history."
 )
+
+// marks are what a line with a secret in it holds at least one of.
+var marks = []string{"AKIA", "ASIA", "gh", "glpat-", "xox", "hooks.slack", "k_live_", "whsec_", "sk-", "PRIVATE", "npm_", "pypi-", "SG.", "sb_secret_", "sbp_", "://", "eyJ", "SECRET", "TOKEN", "PASSWORD", "ecret", "oken", "assw", "KEY", "ey", "SERVICE_ROLE"}
 
 func (k *look) secrets() {
 	for _, c := range k.every {
@@ -50,11 +53,11 @@ func (k *look) secrets() {
 		trial := tests.MatchString(c.Path) || regexp.MustCompile(`\.(md|mdx|rst|example|sample|template|dist)$`).MatchString(c.Path)
 		at := newLines(c).at
 		for _, l := range c.Added {
-			if !at[l.N] || len(l.Text) > 5000 {
+			if !at[l.N] || len(l.Text) > 5000 || !holds(l.Text, marks) {
 				continue
 			}
 			if m := exposed.FindString(l.Text); m != "" && !strings.Contains(m, "PUBLIC_KEY") && !trial {
-				k.say("secret-shown", model.Warn, c.Path, l.N, "`"+m+"` is sent to every browser", "Settings whose name starts like that are built into the page, whatever they hold.", "Take the prefix off, and read it on the server only.")
+				k.say("secret-shown", model.Warn, c.Path, l.N, "`"+m+"` is sent to every browser", "Settings whose name starts like that are built into the page, so anyone can take it and use it at your cost.", "Take the prefix off, and read it on the server only.")
 			}
 			if trial || pretend.MatchString(l.Text) {
 				continue
@@ -145,7 +148,7 @@ var risky = []struct {
 }{
 	{"unescaped-html", "Puts text into a page as it stands", regexp.MustCompile(`\{@html\s|dangerouslySetInnerHTML|\.(?:inner|outer)HTML\s*\+?=[^=]|\bv-html=|\binsertAdjacentHTML\(|\|\s*safe\b|\bmark_safe\(`), regexp.MustCompile(`(?i)sanit|purify|escape|JSON\.stringify`),
 		"If any of it was typed by a person or came from another service, it can run its own code in the reader's browser.", "Clean it first, or show it as text."},
-	{"sql-from-text", "Builds a database query out of text", regexp.MustCompile("(?i)\\b(?:query|execute|raw|unsafe|\\$queryRawUnsafe|\\$executeRawUnsafe|exec|prepare)\\(\\s*(?:`[^`]*\\b(?:select|insert|update|delete)\\b[^`]*\\$\\{|[\"'][^\"']*\\b(?:select|insert|update|delete)\\b[^\"']*[\"']\\s*(?:\\+|%\\s|\\.format)|f[\"'][^\"']*\\b(?:select|insert|update|delete)\\b[^\"']*\\{|fmt\\.Sprintf\\(\\s*[\"`](?:select|insert|update|delete)\\b)"), nil,
+	{"sql-from-text", "Builds a database query out of text", regexp.MustCompile("(?i)\\b(?:query|execute|raw|unsafe|\\$queryRawUnsafe|\\$executeRawUnsafe|exec|prepare)\\(\\s*f?[`\"'][^\\n]*\\b(?:select|insert|update|delete)\\b[^\\n]*(?:=|<|>|\\blike\\b|\\bin\\s*\\(|\\bvalues\\s*\\([^)]*)\\s*(?:'%?|\\\\\"%?)?(?:\\$?\\{|[\"'`]\\s*(?:\\+|\\|\\|)\\s*\\w|%s[^\\n]*[\"']\\s*%\\s)"), nil,
 		"A value with a quote in it changes what the query does.", "Pass the values separately, as parameters."},
 	{"shell-from-text", "Builds a command line out of text", regexp.MustCompile("\\b(?:exec|execSync|os\\.system|popen)\\(\\s*(?:`[^`]*\\$\\{|['\"][^'\"]*['\"]\\s*\\+|f['\"][^'\"]*\\{)|\\bsubprocess\\.\\w+\\(\\s*f['\"][^\\n]*shell\\s*=\\s*True"), nil,
 		"A value with a space or a semicolon in it runs something else.", "Pass the parts as a list, to something like execFile."},
@@ -153,11 +156,11 @@ var risky = []struct {
 		"Anyone who has seen a few can work out the next.", "Use crypto.randomUUID, or your language's equivalent for secrets."},
 	{"unchecked-host", "Switches off the check that it is talking to the right server", regexp.MustCompile(`\brejectUnauthorized:\s*false|NODE_TLS_REJECT_UNAUTHORIZED|\bverify\s*=\s*False\b|InsecureSkipVerify:\s*true|ssl\._create_unverified_context`), nil,
 		"Anyone between the two can read and change what is sent.", "Trust the server's own certificate instead."},
-	{"unchecked-token", "Reads a token without checking who signed it", regexp.MustCompile(`\bjwt\.decode\(|\bdecodeJwt\(|\bjwtDecode\(|\bjwt_decode\(|verify_signature['"]?\s*:\s*False`), nil,
+	{"unchecked-token", "Reads a token without checking who signed it", regexp.MustCompile(`\bjwt\.decode\(|\bdecodeJwt\(|\bjwtDecode\(|\bjwt_decode\(|verify_signature['"]?\s*:\s*False`), regexp.MustCompile(`\bfunction\b|\bconst\s+(decodeJwt|jwtDecode)\b`),
 		"Anyone can write one that says what they like. That is fine for showing a name, and not for deciding what someone may do.", "Verify it if anything is allowed because of what it says."},
 	{"runs-text", "Runs text as code", regexp.MustCompile(`(^|[^.\w])eval\(|\bnew Function\(|\bpickle\.loads?\(|\byaml\.load\([^)]*\)?\s*$`), regexp.MustCompile(`SafeLoader|\.eval\(|literal_eval`),
 		"Whoever can change the text can do whatever this program can.", "Use something that only reads data."},
-	{"written-password", "Lets in anyone who knows the word written here", regexp.MustCompile(`(?i)\b(?:password|passcode|passwd|pin|otp)\s*===?\s*['"][^'"]{3,}['"]`), regexp.MustCompile(`(?i)\btype\b|\.type\s*===?|\bfield|\bname\b|\bkey\b|\bmode\b|\bstep\b|=>\s*$`),
+	{"written-password", "Lets in anyone who knows the word written here", regexp.MustCompile(`(?i)\b(?:password|passcode|passwd|pin|otp)\s*===?\s*['"][^'"]{3,}['"]`), regexp.MustCompile(`(?i)\btype\b|\.type\s*===?|\bfield|\bname\b|\bkey\b|\bmode\b|\bstep\b|=>\s*$|===?\s*['"](failed|error|pending|ok|success|valid|invalid|expired|missing|required|sent|true|false|none|text|hidden|show)['"]`),
 		"It is the same for everyone, and it is in the code for all to read.", "Check it against what is stored for that person."},
 	{"plain-password", "Compares a password as it was typed", regexp.MustCompile(`\.password\s*[!=]==?\s*\w|[\w)]\s*[!=]==?\s*\w+\.password\b`), regexp.MustCompile(`(?i)confirm|repeat|===?\s*(''|""|null|undefined)|old|new|typeof|form\w*\.|values|\bvalue\b|watch\(`),
 		"That only works if passwords are stored as they are, so whoever sees the table has them all.", "Store a hash, from bcrypt, scrypt or argon2, and compare with its own function."},
@@ -195,26 +198,40 @@ func (k *look) risks() {
 			if !at[l.N] || l.N > len(code) || len(l.Text) > 2000 {
 				continue
 			}
+			t, low := code[l.N-1], strings.ToLower(code[l.N-1])
 			for _, r := range risky {
-				t := code[l.N-1]
-				shown := t
-				if r.rule == "sql-from-text" && steady(t) {
+				if !holds(low, hints[r.rule]) {
+					continue // the rest is slower, and most lines stop here
+				}
+				seen := bones[l.N-1]
+				if quoted[r.rule] {
+					seen = t
+				}
+				if !r.re.MatchString(seen) || r.unless != nil && r.unless.MatchString(t) || tool.MatchString(c.Path) && r.rule != "left-behind" || g.explained(l.N) {
 					continue
-				} else if r.rule == "unescaped-html" {
-					what, risky := raw(g, l.N)
-					if !risky {
+				}
+				shown := t
+				switch r.rule {
+				case "sql-from-text", "shell-from-text":
+					if r.rule == "sql-from-text" && steady(t) || fixedHere(g, t) {
 						continue
 					}
-					shown = what
-				}
-				if r.rule == "unchecked-token" && path.Ext(c.Path) == ".py" && !strings.Contains(t, "verify_signature") {
-					continue // there it does check, unless told not to
-				}
-				if !r.re.MatchString(map[bool]string{true: t, false: bones[l.N-1]}[quoted[r.rule]]) || strings.Contains(t, "yaml.load(") && path.Ext(c.Path) != ".py" || r.unless != nil && r.unless.MatchString(t) || g.explained(l.N) || r.rule == "own-machine" && (tool.MatchString(c.Path) || strings.Contains(g.code, "dev &&")) || tool.MatchString(c.Path) && r.rule != "secret" && r.rule != "left-behind" {
-					continue
-				}
-				if shown == "" {
-					shown = t
+				case "unescaped-html":
+					what, open := raw(g, l.N)
+					if !open {
+						continue
+					}
+					if what != "" {
+						shown = what
+					}
+				case "unchecked-token":
+					if path.Ext(c.Path) == ".py" && !strings.Contains(t, "verify_signature") {
+						continue // there it does check, unless told not to
+					}
+				case "runs-text":
+					if strings.Contains(t, "yaml.load(") && path.Ext(c.Path) != ".py" {
+						continue
+					}
 				}
 				k.also(r.rule, c.Path, l.N, r.title, clip(shown, 90), r.why, r.fix)
 			}
@@ -222,12 +239,45 @@ func (k *look) risks() {
 	}
 }
 
+// hints are words of which a line must hold at least one for a rule to apply.
+var hints = map[string][]string{
+	"unescaped-html": {"@html", "innerhtml", "outerhtml", "v-html", "insertadjacenthtml", "safe"}, "sql-from-text": {"select", "insert", "update", "delete"},
+	"shell-from-text": {"exec", "system", "popen", "subprocess"}, "weak-random": {"random", "rand."}, "unchecked-host": {"reject", "verif", "context"},
+	"unchecked-token": {"jwt", "verify_signature"}, "runs-text": {"eval(", "function(", "pickle", "yaml.load"}, "written-password": {"pass", "pin", "otp"},
+	"plain-password": {".password"}, "known-secret": {"||", "??", "getenv", "environ"}, "open-cookie": {"cookie"}, "callers-choice": {"file", "fetch", "stream", "unlink", "rm"},
+	"open-to-every-site": {"credentials"}, "own-machine": {"localhost", "127.0.0.1"}, "left-behind": {"debugger", "breakpoint", "pdb"},
+}
+
+func holds(s string, any []string) bool {
+	for _, x := range any {
+		if strings.Contains(s, x) {
+			return true
+		}
+	}
+	return false
+}
+
 var (
 	sink     = regexp.MustCompile(`(?:\.(?:inner|outer)HTML\s*\+?=|\binsertAdjacentHTML\([^,]*,)\s*`)
 	hole     = regexp.MustCompile(`\$\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}`)
-	harmless = regexp.MustCompile(`(?i)esc\w*\(|sanit|purify|encode|\bNumber\(|toFixed|toLocale|\.length\b|parseInt|\bcount\b|\bindex\b|\bicon|^\s*[A-Z][A-Z0-9_.]*(\[[^\]]*\])?\s*$|\?\s*['"` + "`" + `][^'"` + "`$" + `]*['"` + "`" + `]\s*:\s*['"` + "`" + `][^'"` + "`$" + `]*['"` + "`" + `]\s*$`)
+	harmless = regexp.MustCompile(`(?i)esc\w*\(|sanit|purify|encode|\bNumber\(|toFixed|toLocale|\.length\b|parseInt|count\w*\b|\bindex\b|\bicon|hljs|highlight|(?-i:^\s*[A-Z][A-Z0-9_.]*(\[[^\]]*\])?\s*$)|\?\s*['"` + "`" + `][^'"` + "`$" + `]*['"` + "`" + `]\s*:\s*['"` + "`" + `][^'"` + "`$" + `]*['"` + "`" + `]\s*$`)
 	fixedSQL = regexp.MustCompile(`\$\{\s*([\w.]+)\s*\}|\{\s*([\w.]+)\s*\}|(?:\+|%)\s*([\w.]+)`)
 )
+
+// drawn is what colours code in, and gives back safe HTML.
+var drawn = regexp.MustCompile(`from\s*['"](shiki|@shikijs/[\w-]+|prismjs|prism-react-renderer|highlight\.js[\w/.-]*|sugar-high|katex|bright)['"]|\bcodeToHtml\b|\bhighlighter\b`)
+
+// fixedHere says whether all that goes into a line is spelled out in the same file.
+func fixedHere(g *page, t string) bool {
+	ms := hole.FindAllStringSubmatch(t, -1)
+	for _, m := range ms {
+		n := strings.TrimSpace(m[1])
+		if !regexp.MustCompile(`^[\w$]+$`).MatchString(n) || !regexp.MustCompile(`\bconst\s+`+regexp.QuoteMeta(n)+`\s*(?::[^=\n]+)?=\s*(?:['"\d\[]|`+"`[^`$]*`"+`)`).MatchString(g.code) {
+			return false
+		}
+	}
+	return len(ms) > 0
+}
 
 // raw says whether what is put into a page on this line holds anything but
 // fixed text, and what. For a whole template it looks at each value in it.
@@ -239,7 +289,17 @@ func raw(g *page, n int) (string, bool) {
 	end := from + strings.IndexByte(g.bones[from:]+"\n", '\n')
 	m := sink.FindStringIndex(g.bones[from:end])
 	if m == nil {
-		return "", true // not an assignment: the other rules decide
+		if i := strings.Index(g.bones[from:end], "dangerouslySetInnerHTML"); i >= 0 {
+			what, e := within(g.code, g.bones, from+i)
+			if _, v, ok := strings.Cut(what, "__html"); e > 0 && ok {
+				v = strings.Trim(v, " \t\n:},")
+				return clip(v, 60), !regexp.MustCompile(`(?i)sanit|purify|escape|JSON\.stringify|(?-i:^[A-Z][A-Z0-9_.]*$)`).MatchString(v) && !drawn.MatchString(g.code)
+			}
+		}
+		if h := regexp.MustCompile(`\{@html\s+([A-Z][A-Z0-9_]*)\s*\}`); h.MatchString(g.code[from:end]) || drawn.MatchString(g.code) {
+			return "", false
+		}
+		return "", true // the other rules decide
 	}
 	at := from + m[1]
 	to, d := at, 0
@@ -261,8 +321,10 @@ func raw(g *page, n int) (string, bool) {
 		return "", !regexp.MustCompile(`^''$|^[^?]*\?\s*''\s*:\s*''$`).MatchString(bare) && !harmless.MatchString(what)
 	}
 	for _, h := range holes {
-		if !harmless.MatchString(h[1]) {
-			return strings.TrimSpace(h[1]), true
+		v := strings.TrimSpace(h[1])
+		from := imports(g.code)[v]
+		if !harmless.MatchString(v) && !regexp.MustCompile(`\.(svg|png|jpe?g|webp|gif|avif)$`).MatchString(from[1]) {
+			return v, true
 		}
 	}
 	return "", false
@@ -326,7 +388,9 @@ func (k *look) tables() {
 	for _, p := range k.now.Paths() {
 		if path.Ext(p) == ".sql" {
 			all = append(all, p)
-			direct = direct || strings.Contains("/"+p, "/supabase/") || regexp.MustCompile(`(?i)enable\s+row\s+level\s+security`).MatchString(k.now.Read(p))
+			direct = direct || strings.Contains("/"+p, "/supabase/")
+		} else if path.Base(p) == "package.json" {
+			direct = direct || strings.Contains(k.now.Read(p), `"@supabase/`)
 		}
 	}
 	if !direct {
@@ -458,14 +522,16 @@ func (k *look) waiting() {
 // ---- Failures nobody hears of ----
 
 var (
-	nothing   = `(\[\]|null|\{\}|""|''|0|false|undefined|new (?:Map|Set)\(\))`
+	// What looks like a fair answer. Whoever gets null can at least tell.
+	nothing   = `(\[\]|\{\}|""|''|0|new (?:Map|Set)\(\))`
 	catches   = regexp.MustCompile(`\bcatch\s*(?:\([^)]*\))?\s*\{`)
 	givesNone = regexp.MustCompile(`\breturn\s+` + nothing + `\s*;?\s*$`)
-	softCatch = regexp.MustCompile(`\.catch\(\s*\(?\s*\w*\s*\)?\s*=>\s*(?:\(\s*(\{\})\s*\)|(\[\]|null|""|''|0|false|new (?:Map|Set)\(\)))\s*\)`)
-	onError   = regexp.MustCompile(`\bif\s*\(\s*(\w*[eE]rr(?:or)?)\s*(?:\|\|[^)]*)?\)\s*(?:\{\s*)?return\s+` + nothing + `\s*;?\s*(?:\}|\n)`)
-	speaks    = regexp.MustCompile(`throw|\blog\b|logger|console|report|capture|warn|error\(|toast|notify|track|std(err|out)|print`)
+	softCatch = regexp.MustCompile(`\.catch\(\s*\(?\s*\w*\s*\)?\s*=>\s*(?:\(\s*(\{\})\s*\)|(\[\]|new (?:Map|Set)\(\)))\s*\)`)
+	onError   = regexp.MustCompile(`\bif\s*\(\s*(\w*[eE]rr(?:or)?)\s*(?:\|\|[^)]*)?\)\s*(?:\{\s*)?return\s+(\[\]|\{\}|""|''|0|null|undefined|false)\s*;?\s*(?:\}|\n)`)
+	speaks    = regexp.MustCompile(`(?i)throw|\blog\b|logger|console|report|capture|warn|error|fail|toast|alert|notify|track|std(err|out)|print|show|\bset[A-Z]`)
+	modest    = regexp.MustCompile(`(?i)^_*(main|parse|read|detect|exists|has|is|can|try|safe|maybe|guess|peek|cached?|load(from)?(cache|storage|local))`)
 	reaches   = regexp.MustCompile(`\bawait\b|\.then\(|\bfetch\(|\b(read|write|exec|open|spawn)\w*Sync\(`)
-	pyCatch   = regexp.MustCompile(`(?m)^([ \t]*)except\b(\s+Exception\b[^:\n]*|\s*):[ \t]*\n[ \t]+(return (?:None|\[\]|\{\}|""|''|False|0))[ \t]*$`)
+	pyCatch   = regexp.MustCompile(`(?m)^([ \t]*)except\b(\s+Exception\b[^:\n]*|\s*):[ \t]*\n[ \t]+(return (?:\[\]|\{\}|""|''|0))[ \t]*$`)
 	refuses   = regexp.MustCompile(`\bres(?:ponse)?\s*\.\s*(?:status\(\s*4\d\d\s*\)|sendStatus\(\s*4\d\d\s*\))[^;]*;?\s*$`)
 	ifs       = regexp.MustCompile(`\bif\s*\(`)
 )
@@ -477,6 +543,9 @@ func quiet(g *page) (out []struct {
 }) {
 	add := func(at int, gets string) {
 		n := lineAt(g.code, at)
+		if f := g.around(n); f != nil && modest.MatchString(f.name) {
+			return // its name says that it may come back with nothing
+		}
 		if !g.explained(n) && !g.explained(n+1) {
 			out = append(out, struct {
 				line int
@@ -590,7 +659,7 @@ var optional = regexp.MustCompile(`\?\?|\|\||&&|\?|\bif\b|[!=]==?|:=|\bor\b|,\s*
 var known = map[string]bool{"NODE_ENV": true, "PROD": true, "MODE": true, "HOME": true, "PATH": true, "VITEST": true, "PORT": true, "HOST": true, "BASE_URL": true, "TMPDIR": true, "SHELL": true, "USER": true, "EDITOR": true, "TERM": true, "DEBUG": true, "LANG": true, "NO_COLOR": true, "FORCE_COLOR": true}
 
 // given are those that the place it runs in sets by itself.
-var given = regexp.MustCompile(`^(GITHUB|RUNNER|CI|GITLAB|CIRCLE|VERCEL|NETLIFY|RENDER|RAILWAY|FLY|AWS|LAMBDA|GOOGLE_CLOUD|K_SERVICE|HEROKU|DYNO|CF_PAGES|KUBERNETES|npm|DEPLOY_(URL|ID|PRIME_URL|CONTEXT)|COMMIT_REF|BRANCH$|HEAD$|CONTEXT$|HOSTNAME|TZ$|PWD$)`)
+var given = regexp.MustCompile(`^(GITHUB|RUNNER|CI|GITLAB|CIRCLE|VERCEL|NETLIFY|RENDER|RAILWAY|FLY|AWS|LAMBDA|GOOGLE_CLOUD|K_SERVICE|HEROKU|DYNO|CF_PAGES|KUBERNETES|npm|DEPLOY_(URL|ID|PRIME_URL|CONTEXT)|COMMIT_REF|BRANCH$|HEAD$|CONTEXT$|HOSTNAME|TZ$|PWD$|PYTHON|CURL_|REQUESTS_|SSL_|NODE_|LD_|XDG_|JAVA_|GIT_|GO[A-Z]+$|\w+_HOME(_PATH)?$)`)
 
 func (k *look) settings() {
 	type place struct {
@@ -610,6 +679,9 @@ func (k *look) settings() {
 			}
 			for _, m := range envRead.FindAllStringSubmatch(code[l.N-1], -1) {
 				n := m[1] + m[2] + m[3] + m[4]
+				if regexp.MustCompile(`\]\s*=[^=]`).MatchString(code[l.N-1]) || g.tested(l.N) {
+					continue // it is set here, or looked at right after
+				}
 				if optional.MatchString(code[l.N-1]) || strings.Contains(m[0], "get") || strings.Contains(m[0], "Get") || l.N < len(code) && regexp.MustCompile(`^\s*(\|\||\?\?|\?|&&|:)`).MatchString(code[l.N]) {
 					continue // it can do without
 				}
@@ -667,6 +739,24 @@ var (
 	sets    = regexp.MustCompile(`\bset[A-Z]\w*\(|[\w\])]\s*=[^=>]`)
 )
 
+// varies says whether a request asks about something that can change while the
+// screen is open, and not only about where the server is.
+func varies(args string) bool {
+	for _, h := range hole.FindAllStringSubmatch(args, -1) {
+		if !steadyName.MatchString(strings.TrimSpace(h[1])) {
+			return true
+		}
+	}
+	for _, x := range strings.FieldsFunc(regexp.MustCompile("(?s)`[^`]*`|'[^'\n]*'|\"[^\"\n]*\"").ReplaceAllString(args, ""), func(r rune) bool { return r == ',' || r == '+' }) {
+		if x = strings.TrimSpace(x); regexp.MustCompile(`^[a-z_$][\w$.?!]*$`).MatchString(x) && !steadyName.MatchString(x) {
+			return true
+		}
+	}
+	return false
+}
+
+var steadyName = regexp.MustCompile(`(?i)url|base|api|host|endpoint|config|client|token|locale|lang|router|navigate|toast|dispatch|supabase|^db$|^t$|^(null|true|false|undefined|this)$|options|headers|signal|key$|(?-i:^[A-Z0-9_]+$)|=>`)
+
 func (k *look) screens() {
 	for _, c := range k.changes {
 		if !screen.MatchString(c.Path) {
@@ -689,6 +779,7 @@ func (k *look) screens() {
 			if e < 0 {
 				continue
 			}
+			code2, _ := within(g.code, g.bones, m[0])
 			w := awaits.FindStringIndex(body)
 			from, to, mine := lineAt(g.bones, m[0]), lineAt(g.bones, e), false
 			for n := from; n <= to; n++ {
@@ -700,10 +791,12 @@ func (k *look) screens() {
 			if after := strings.TrimSpace(g.bones[e+1 : min(len(g.bones), e+200)]); regexp.MustCompile(`^,\s*\[\s*\]`).MatchString(after) {
 				continue // it runs once
 			}
-			if ask := thenOf.FindStringSubmatch(body[:w[1]]); ask == nil || !regexp.MustCompile(`[A-Za-z_$]`).MatchString(ask[1]) {
-				if ask = awaitOf.FindStringSubmatch(body[w[0]:]); ask == nil || !regexp.MustCompile(`[A-Za-z_$]`).MatchString(ask[1]) {
-					continue // it asks for the same thing every time
-				}
+			ask := thenOf.FindStringSubmatch(code2[:w[1]])
+			if ask == nil {
+				ask = awaitOf.FindStringSubmatch(code2[w[0]:])
+			}
+			if ask == nil || !varies(ask[1]) {
+				continue // it asks for the same thing every time
 			}
 			k.say("late-answer", model.Warn, c.Path, from, "An answer that comes back late replaces a newer one here", "This runs again when what it depends on changes, and the first request can finish last.", "Drop the answer if it is no longer the latest one asked for.")
 		}
@@ -719,6 +812,8 @@ var (
 	marked = regexp.MustCompile(`\b(TODO|FIXME|XXX|HACK)\b`)
 )
 
+var words = []string{"real", "actual", "production", "in prod", "full", "demo", "illustration", "placeholder", "stub", "mock", "dummy", "fake", "implemented", "wired", "hooked", "simulat", "replace", "lorem", "rest of", "remainder", "...", "goes here", "would go", "temporary", "ai model", "language model", "here's", "here is", "todo", "fixme", "xxx", "hack"}
+
 func (k *look) unfinished() {
 	for _, c := range k.changes {
 		if tool.MatchString(c.Path) {
@@ -727,7 +822,7 @@ func (k *look) unfinished() {
 		had, at := k.before(c).text, newLines(c).at
 		for _, l := range c.Added {
 			t := strings.TrimSpace(l.Text)
-			if !at[l.N] || strings.Contains(had, t) || regexp.MustCompile(`placeholder\s*[=:]|(?i)\btests?\b`).MatchString(l.Text) {
+			if !at[l.N] || !holds(strings.ToLower(t), words) || strings.Contains(had, t) || regexp.MustCompile(`placeholder\s*[=:]|(?i)\btests?\b`).MatchString(l.Text) {
 				continue
 			}
 			if unready.MatchString(t) {
@@ -765,7 +860,7 @@ func (k *look) users() map[string]int {
 	return out
 }
 
-var conventional = regexp.MustCompile(`(^|/)(\+[\w.@()-]+|hooks(\.\w+)?|route|middleware|proxy|instrumentation|page|layout|template|loading|error|global-error|not-found|default|forbidden|unauthorized|robots|sitemap|manifest|icon|apple-icon|opengraph-image|twitter-image|entry[.-]\w+|index|main|mod|app|server|client|router|start|worker|service-worker|sw|params/[^/]+|[^/]*\.config|[^/]*\.remote)\.[jt]sx?$|(^|/)(\+[\w@()-]+|App)\.svelte$|(^|/)(pages|routes|commands|migrations|plugins|functions|workers?|jobs|cron|cli|bin|layouts)/`)
+var conventional = regexp.MustCompile(`(^|/)(\+[\w.@()-]+|hooks(\.\w+)?|route|middleware|proxy|instrumentation|page|layout|template|loading|error|global-error|not-found|default|forbidden|unauthorized|robots|sitemap|manifest|icon|apple-icon|opengraph-image|twitter-image|entry[.-]\w+|index|main|mod|app|server|client|router|start|worker|service-worker|sw|params/[^/]+|[^/]*\.config|[^/]*\.remote)\.[jt]sx?$|(^|/)(\+[\w@()-]+|App)\.svelte$|(^|/)(pages|routes|commands|migrations|plugins|functions|workers?|jobs|cron|cli|bin|layouts|skills|assets|registry|showcase)/`)
 
 func (k *look) unused() {
 	type idle struct{ file, why string }

@@ -103,7 +103,7 @@ func TestReview(t *testing.T) {
 		{"a key in an example", nil, files{"README.md": "key = " + fake("AKIA", "QWERTYUIOPASDFGH") + "\n"}, nil},
 		{"a settings file with a value in it", nil, files{".env": "API_KEY=" + fake("9f8e7d6c5b", "4a39281706") + "\nPORT=3000\n", ".env.example": "API_KEY=" + fake("9f8e7d6c5b", "4a39281706") + "\n"}, []string{"secret .env:1"}},
 		{"a password in an address", nil, files{"src/db.ts": "const at = 'postgres://app:" + fake("Hq7tRz", "91k") + "@db.shop.io/app';\n"}, []string{"secret src/db.ts:1"}},
-		{"a secret sent to every browser", nil, files{"src/a.ts": "const k = import.meta.env.VITE_SERVICE_ROLE_KEY;\n", "README.md": "VITE_SERVICE_ROLE_KEY\n"}, []string{"secret-shown src/a.ts:1"}},
+		{"a secret sent to every browser", nil, files{"src/a.ts": "const k = import.meta.env.VITE_SERVICE_ROLE_KEY;\n", "src/b.ts": "const k = import.meta.env.VITE_GEMINI_API_KEY;\nconst m = import.meta.env.VITE_MAPS_KEY;\n", "README.md": "VITE_SERVICE_ROLE_KEY VITE_GEMINI_API_KEY VITE_MAPS_KEY\n"}, []string{"secret-shown src/a.ts:1", "secret-shown src/b.ts:1"}},
 
 		// Risky lines.
 		{"text as it stands", nil, files{"src/A.svelte": "<p>{@html note}</p>\n<p>{@html sanitize(note)}</p>\n"}, []string{"unescaped-html src/A.svelte:1"}},

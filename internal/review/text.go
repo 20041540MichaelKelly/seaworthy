@@ -12,7 +12,7 @@ var (
 	script = regexp.MustCompile(`\.([cm]?[jt]sx?|svelte|vue|astro)$`)
 	screen = regexp.MustCompile(`\.(svelte|vue|astro|tsx|jsx)$|\.svelte\.[jt]s$|(^|/)use[A-Z]\w*\.[jt]s$`)
 	source = regexp.MustCompile(`\.([cm]?[jt]sx?|svelte|vue|astro|py|go|rb|php|java|kt|cs|rs|swift)$`)
-	tests  = regexp.MustCompile(`(?i)\.(test|spec|steps|e2e|cy|stories|story)\.|(^|/)(tests?|testing|testdata|e2e|bdd|spec|specs|cypress|playwright|__tests__|__mocks__|__fixtures__|fixtures|mocks|examples?|demos?|samples?([-_]\w+)?|bench(marks?)?|test[-_]?(utils?|helpers?|support|setup))/|[-_.](fixtures?|mocks?|stubs?|fakes?|seed)\.[cm]?[jt]sx?$|_test\.(go|py)$|(^|/)_?tests?[-_][^/]*\.\w+$|(^|/)conftest\.py$`)
+	tests  = regexp.MustCompile(`(?i)\.(test|spec|steps|e2e|cy|stories|story)\.|(^|/)(tests?|testing|testdata|e2e|bdd|spec|specs|cypress|playwright|__tests__|__mocks__|__fixtures__|fixtures|mocks|examples?|demos?|samples?([-_]\w+)?|bench(marks?)?|evals?|test[-_]?(utils?|helpers?|support|setup))/|[-_.](fixtures?|mocks?|stubs?|fakes?|seed)\.[cm]?[jt]sx?$|_test\.(go|py)$|(^|/)_?tests?[-_][^/]*\.\w+$|(^|/)conftest\.py$`)
 	made   = regexp.MustCompile(`(^|/)(node_modules|dist|build|out|coverage|vendor|vendored|third[-_]party|generated|__generated__|\.svelte-kit|\.next)/|\.min\.|\.d\.[cm]?ts$|\.(gen|generated|pb)\.|_pb2?\.`)
 	taken  = regexp.MustCompile(`(^|/)components/ui/`) // where shadcn puts the ones it hands out
 	tool   = regexp.MustCompile(`(^|/)(scripts?|tools?|tooling|bin|cli|hack|ci|templates?|\.[^/]+)/|\.config\.|(^|/)\.[^/]+$`)
