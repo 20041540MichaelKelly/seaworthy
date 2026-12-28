@@ -77,6 +77,23 @@ func (r Repo) Changed(base, head string) ([]string, error) {
 	return strings.FieldsFunc(out, func(c rune) bool { return c == 0 }), nil
 }
 
+// Clash lists the files git cannot merge on its own. Nothing is said when git
+// is too old to try without a checkout.
+func (r Repo) Clash(a, b string) []string {
+	res, err := Run(r.Dir, 2*time.Minute, nil, "git", "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", a, b)
+	if err != nil || res.Code != 1 {
+		return nil
+	}
+	_, list, _ := strings.Cut(res.Out, "\x00")
+	var out []string
+	for _, f := range strings.Split(list, "\x00") {
+		if f != "" {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
 // Scratch makes a throwaway clone that borrows the source's objects.
 func Scratch(src string) (Repo, func(), error) {
 	s := Repo{src}
@@ -221,16 +238,16 @@ func manager(dir string, env []string) []string {
 		return env // pnpm fetches the named version of itself
 	}
 	shims.Do(func() {
-		corepack, err := exec.LookPath("corepack")
-		if err != nil {
-			return
+		corepack := []string{"corepack"}
+		if _, err := exec.LookPath("corepack"); err != nil { // Node stopped bringing it along with version 25
+			corepack = []string{"npx", "--yes", "corepack@0.37.0"}
 		}
 		d, err := os.MkdirTemp("", "seaworthy-")
 		if err != nil {
 			return
 		}
 		keep(d)
-		if exec.Command(corepack, "enable", "--install-directory", d).Run() == nil {
+		if exec.Command(corepack[0], append(corepack[1:], "enable", "--install-directory", d)...).Run() == nil {
 			shims.dir = d
 		}
 	})
