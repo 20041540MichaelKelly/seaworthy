@@ -18,15 +18,20 @@ import (
 //go:embed recorder.cjs
 var recorder []byte
 
-// Recorder sets up a directory that watched files will write to.
-func Recorder(dir, root string) error {
+// Recorder sets up a directory that watched files will write to. touched is
+// the functions, by file and name, whose callers it is worth knowing.
+func Recorder(dir, root string, touched [][2]string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	if real, err := filepath.EvalSymlinks(root); err == nil {
 		root = real
 	}
-	b, _ := json.Marshal(map[string]string{"root": root})
+	near := []string{}
+	for _, t := range touched {
+		near = append(near, key(t[0], t[1]))
+	}
+	b, _ := json.Marshal(map[string]any{"root": root, "touched": near})
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), b, 0o644); err != nil {
 		return err
 	}
@@ -78,7 +83,7 @@ func Watch(text, label, dir string) string {
 			head, text = text[:i+1]+head, text[i+1:]
 		}
 	}
-	return head + text + fmt.Sprintf("\n;(() => { const r = globalThis.process?.getBuiltinModule?.('node:module')?.createRequire(%q)(%q); r?.wrap(%q, { %s }, typeof module === 'undefined' ? null : module); })();\n",
+	return head + text + fmt.Sprintf("\n;(() => { const r = globalThis.process?.getBuiltinModule?.('node:module')?.createRequire(%q)(%q); r?.wrap(%q, { %s }, typeof module === 'undefined' ? null : module, () => globalThis); })();\n",
 		at, at+"recorder.cjs", label, strings.Join(list, ", "))
 }
 
@@ -97,7 +102,8 @@ type Record struct {
 	Funcs  map[string]Func             // by file and name
 	Calls  map[string]map[string]*Seen // function, then what it was given
 	On     bool                        // the recorder ran and says so, whether or not it heard anything
-	Tests  map[string]bool             // tests that call something the change touches, for runners that say which is running
+	Tests  map[string]bool             // tests that call something the change touches, for runners that say which is running. For JavaScript, their files
+	Unsure bool                        // something it touches was called, and the runner does not say from which test
 }
 
 // Func is one watched function.
@@ -132,7 +138,7 @@ func Read(dir string) (*Record, error) {
 		sc.Buffer(nil, 8<<20)
 		for sc.Scan() {
 			var l struct {
-				L, D, On            int
+				L, D, On, U         int
 				F, N, K, A, J, O, R string
 				T                   string
 				P                   []string
@@ -145,6 +151,8 @@ func Read(dir string) (*Record, error) {
 			switch {
 			case l.On == 1:
 				r.On = true
+			case l.U == 1:
+				r.Unsure = true
 			case l.T != "":
 				r.Tests[l.T] = true
 			case l.L == 1:
@@ -159,6 +167,9 @@ func Read(dir string) (*Record, error) {
 				if s == nil {
 					s = &Seen{l.A, l.J, map[string]string{}}
 					r.Calls[k][l.K] = s
+				}
+				if s.JSON == "" {
+					s.JSON = l.J // it is only written the first time
 				}
 				s.Got[l.O] = l.R
 			}
@@ -178,7 +189,7 @@ func (r *Record) Add(o *Record) {
 	for f := range o.Loaded {
 		r.Loaded[f] = true
 	}
-	r.On = r.On || o.On
+	r.On, r.Unsure = r.On || o.On, r.Unsure || o.Unsure
 	for t := range o.Tests {
 		r.Tests[t] = true
 	}

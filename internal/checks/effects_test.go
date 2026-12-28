@@ -104,6 +104,29 @@ func TestEffectsReachPastTheEdit(t *testing.T) {
 	}
 }
 
+// A test that loads the changed file and calls nothing in it is run once, to find that out.
+func TestEffectsRunAgainOnlyWhatCallsTheChange(t *testing.T) {
+	idle, busy := filepath.Join(t.TempDir(), "idle"), filepath.Join(t.TempDir(), "busy")
+	t.Setenv("SW_IDLE", idle)
+	t.Setenv("SW_BUSY", busy)
+	files := map[string]string{
+		"src/idle.test.js": "import test from 'node:test'; import { appendFileSync } from 'node:fs'; import * as p from './price.js';\nappendFileSync(process.env.SW_IDLE, 'x'); test('idle', () => { if (!p) throw 1; });\n",
+		"src/busy.test.js": "import test from 'node:test'; import { appendFileSync } from 'node:fs'; import { price } from './price.js';\nappendFileSync(process.env.SW_BUSY, 'x'); test('busy', () => { price(3); });\n",
+	}
+	for k, v := range shop {
+		files[k] = v
+	}
+	c := look(t, files, map[string]string{"src/price.js": strings.Replace(shop["src/price.js"], "RATE = 1", "RATE = 2", 1)})
+	if c.Status != model.Warned || !strings.Contains(text(c), "Invoice.total() gave 40 and now gives 80") {
+		t.Fatal(text(c))
+	}
+	a, _ := os.ReadFile(idle)
+	b, _ := os.ReadFile(busy)
+	if len(a) != 1 || len(b) < 3 {
+		t.Errorf("the idle test ran %d times and the busy one %d", len(a), len(b))
+	}
+}
+
 func TestEffectsStayQuietWhenNothingMoves(t *testing.T) {
 	p := shop["src/price.js"]
 	for name, change := range map[string]map[string]string{

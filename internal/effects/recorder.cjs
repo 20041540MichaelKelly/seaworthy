@@ -4,10 +4,10 @@
 // It changes no argument and no result.
 'use strict';
 const fs = require('node:fs'), path = require('node:path'), { createHash } = require('node:crypto');
-const { root } = JSON.parse(fs.readFileSync(path.join(__dirname, 'config.json'), 'utf8'));
+const { root, touched } = JSON.parse(fs.readFileSync(path.join(__dirname, 'config.json'), 'utf8'));
 const fd = fs.openSync(path.join(__dirname, `out-${process.pid}-${Math.random().toString(36).slice(2)}.jsonl`), 'a');
 const NODES = 1500, TEXT = 400, CALLS = 4000, KEYS = 400;
-const proxies = new WeakMap(), done = new WeakSet(), seen = new Set(), counts = new Map();
+const proxies = new WeakMap(), done = new WeakSet(), seen = new Set(), counts = new Map(), near = new Set(touched), told = new Set();
 const put = (o) => { try { fs.writeSync(fd, JSON.stringify(o) + '\n'); } catch {} };
 const hash = (s) => createHash('sha1').update(s).digest('base64').slice(0, 16);
 const tidy = (s) => (root && s.includes(root) ? s.split(root).join('.') : s);
@@ -48,8 +48,9 @@ function show(v) {
   try { return tidy(walk(v)); } catch { return null; }
 }
 const list = (args) => { const s = show(Array.from(args)); return s === null ? null : s.slice(1, -1); };
-const plain = (args) => { // arguments that can be written down and used again
-  try { const s = JSON.stringify(Array.from(args)); return s.length < 2000 && show(JSON.parse(s)) === show(Array.from(args)) ? s : undefined; } catch { return undefined; }
+const plain = (args, given) => { // arguments that can be written down and used again
+  if (given.length > 4000) return undefined;
+  try { const s = JSON.stringify(Array.from(args)); return s.length < 2000 && show(JSON.parse(s)) === `[${given}]` ? s : undefined; } catch { return undefined; }
 };
 const cut = (s) => (s.length > 3 * TEXT ? s.slice(0, 3 * TEXT) + '…' : s);
 
@@ -61,7 +62,16 @@ function note(file, name, given, json, got) {
   put({ f: file, n: name, k, a: cut(given), j: json, o, r: cut(got) });
 }
 
-function watch(file, name, fn) {
+// at says which test file is running, as each runner has it: Vitest, Jest, then Node's own.
+function at(where) {
+  let t;
+  try { t = where?.()?.__vitest_worker__?.filepath ?? where?.()?.expect?.getState?.()?.testPath; } catch {}
+  if (typeof t !== 'string' && process.env.NODE_TEST_CONTEXT) t = process.argv[1];
+  t = typeof t === 'string' ? tidy(t.replace(/^file:\/\//, '')).replace(/^\.\//, '') : '';
+  if (!told.has(t)) { told.add(t); put(t ? { t } : { u: 1 }); }
+}
+
+function watch(file, name, fn, where) {
   if (proxies.has(fn)) return proxies.get(fn);
   const src = Function.prototype.toString.call(fn);
   if (src.includes('[native code]')) return fn;
@@ -71,12 +81,14 @@ function watch(file, name, fn) {
   const id = file + '\0' + name;
   const proxy = new Proxy(fn, {
     apply(target, self, args) {
+      if (near.has(id)) at(where);
       const c = counts.get(id) ?? { calls: 0, keys: new Set() };
       counts.set(id, c);
       const given = ++c.calls > CALLS ? null : list(args);
       if (given === null || (!c.keys.has(given) && c.keys.size >= KEYS)) return Reflect.apply(target, self, args);
+      // Writing arguments down so that they can be used again is only worth doing the first time they are seen.
+      const json = c.keys.has(given) ? undefined : plain(args, given);
       c.keys.add(given);
-      const json = plain(args);
       let got;
       try { got = Reflect.apply(target, self, args); } catch (e) { note(file, name, given, json, 'throws ' + show(e)); throw e; }
       if (got && typeof got.then === 'function' && Object.prototype.toString.call(got) === '[object Promise]') {
@@ -94,28 +106,28 @@ function watch(file, name, fn) {
   return proxy;
 }
 
-function inside(file, name, o, isClass) {
+function inside(file, name, o, where) {
   if (done.has(o) || Object.isFrozen(o)) return;
   done.add(o);
   for (const k of Object.getOwnPropertyNames(o)) {
     const d = Object.getOwnPropertyDescriptor(o, k);
     if (k === 'constructor' || !d || typeof d.value !== 'function' || !(d.writable || d.configurable)) continue;
     if (/^class\b/.test(Function.prototype.toString.call(d.value))) continue;
-    try { Object.defineProperty(o, k, { ...d, value: watch(file, name + '.' + k, d.value) }); } catch {}
+    try { Object.defineProperty(o, k, { ...d, value: watch(file, name + '.' + k, d.value, where) }); } catch {}
   }
 }
 
 // names maps each top-level name to a way to read it and a way to replace it.
-exports.wrap = (file, names, mod) => {
+exports.wrap = (file, names, mod, where) => {
   put({ l: 1, f: file });
   for (const [name, [get, set]] of Object.entries(names)) {
     try {
       const v = get();
       if (typeof v === 'function') {
-        if (/^class\b/.test(Function.prototype.toString.call(v))) { inside(file, name, v.prototype, true); continue; }
-        const w = watch(file, name, v);
+        if (/^class\b/.test(Function.prototype.toString.call(v))) { inside(file, name, v.prototype, where); continue; }
+        const w = watch(file, name, v, where);
         if (w !== v) set(w);
-      } else if (v && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype) inside(file, name, v);
+      } else if (v && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype) inside(file, name, v, where);
     } catch {}
   }
   let text = '';
@@ -129,7 +141,7 @@ exports.wrap = (file, names, mod) => {
       // exports.f = () => ... has no name of its own to replace. Something passed on from elsewhere is left alone.
       const own = Function.prototype.toString.call(d.value);
       if (proxies.has(d.value)) x[k] = proxies.get(d.value);
-      else if (text.includes(own.slice(0, 200))) x[k] = watch(file, k, d.value);
+      else if (text.includes(own.slice(0, 200))) x[k] = watch(file, k, d.value, where);
     }
   } catch {}
 };
