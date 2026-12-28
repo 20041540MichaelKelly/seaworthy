@@ -410,13 +410,13 @@ func (k *look) calls() {
 			if root == "" || want[len(want)-1] == "*" && strings.HasSuffix(to, "**") {
 				continue // code shared by several apps, or an address made elsewhere
 			}
-			hit := ""
+			var hits []string
 			for _, h := range have[root] {
 				if fits(want, h.parts) {
-					hit = h.file
+					hits = append(hits, h.file)
 				}
 			}
-			if hit == "" {
+			if len(hits) == 0 {
 				if k.forwards(root) {
 					continue
 				}
@@ -432,13 +432,19 @@ func (k *look) calls() {
 				}
 			}
 			var names []string
-			for _, d := range k.routes(k.open(hit)) {
-				names = append(names, d.name)
+			answered := false
+			for _, hit := range hits {
+				had := len(names)
+				for _, d := range k.routes(k.open(hit)) {
+					names = append(names, d.name)
+					answered = answered || d.name == verb || d.name == "fallback" || d.name == ""
+				}
+				answered = answered || len(names) == had || regexp.MustCompile(`\bexport\s*(\{|\*|const\s*\{)`).MatchString(k.open(hit).bones)
 			}
-			said := " " + strings.Join(names, " ") + " "
-			if len(names) == 0 || strings.Contains(said, " "+verb+" ") || strings.Contains(said, " fallback ") || strings.Contains(said, "  ") || strings.Contains(hit, "/pages/api/") || regexp.MustCompile(`export\s*(\{|const\s*\{)[^}]*\b`+verb+`\b`).MatchString(k.open(hit).code) {
+			if answered {
 				continue
 			}
+			hit := hits[0]
 			k.say("no-such-door", model.Warn, c.Path, n, "Sends "+verb+" to `"+to+"`, which only answers "+strings.Join(names, " and "), "See "+hit+".", "Use a method it answers, or add this one there.")
 		}
 	}

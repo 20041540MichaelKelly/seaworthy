@@ -39,15 +39,17 @@ var (
 		`|\b(?:locals|req|request|ctx|context|event|c\.var|g)\s*[.?]+\s*(?:locals\s*[.?]+\s*)?(?:user|session|auth|actor|identity|principal)\b` +
 		`|['"](?:authorization|x-api-key|x-[\w-]*signature[\w-]*|x-[\w-]*secret[\w-]*|stripe-signature)['"]` +
 		`|\bDepends\(\s*[\w.]*(?:user|auth|session|admin|token|login|permission|role|current|key|secret|verify|require|guard)\w*|\bSecurity\(|\bcurrent_user\b|\bCurrentUser\b|@\w*(?:login_required|jwt|permission|roles?_|admin_|auth)\w*`)
-	handed = regexp.MustCompile(`(?i)\b(\w*(?:require|ensure|check|verify|validate|authori[sz]e|authenticate|guard|protect|restrict|is|has)\w*?(?:auth|user|session|admin|role|permission|owner|member|login|logged|signed|access|jwt|token|api_?key|staff|scope)\w*|auth|authenticate|authori[sz]e|protect|jwt\w*|authMiddleware|passport\.authenticate\([^)]*\))\s*[,)\]]`)
-	anyone = regexp.MustCompile(`(?i)(^|[/._+()\[\]-])(login|log-in|signin|sign-in|signup|sign-up|register|auth|oauth|callback|logout|signout|health\w*|ready\w*|live(ness|z)|ping|status|metrics|version|robots|sitemap|feed|rss|csp\w*|manifest|og|opengraph\w*|public|webhooks?|docs|swagger|openapi|favicon|assets|static)([/._+()\[\]-]|$)`)
-	meant  = regexp.MustCompile(`(?i)\b(public(ly)?|anonymous(ly)?|unauthenticated|anyone|everyone|no (auth\w*|sign[- ]?in|log[- ]?in|session|account)|without (auth\w*|sign\w*|log\w*|a session|an account)|open (to (all|any\w*|every\w*)|by design|on purpose)|(needs?|requires?|asks? for) no\b|(does|do) ?n[o']t (need|require|ask))`)
-	fnName = regexp.MustCompile(`\b([A-Za-z_$][\w$]*)\s*\(`)
-	verbs  = map[string]bool{"POST": true, "PUT": true, "PATCH": true, "DELETE": true, "post": true, "put": true, "patch": true, "delete": true}
-	served = regexp.MustCompile(`(?i)\b(\w*(?:app|router|server|api|fastify|routes?)\w*)\s*\.\s*(get|post|put|patch|delete)\s*\(`)
-	server = regexp.MustCompile(`from\s*['"](express|hono|fastify|polka|elysia|itty-router|koa-router|@koa/router|@hono/[\w-]+)['"]|require\(\s*['"](express|hono|fastify|polka|koa-router|@koa/router)['"]\s*\)|:\s*(FastifyInstance|Express|Router|Hono)\b`)
-	wayIn  = regexp.MustCompile(`(^|/)(hooks\.server|hooks|middleware|proxy)\.[jt]s$|(^|/)(app|main|server|index)\.([cm]?[jt]s|py)$`)
-	pyDoor = regexp.MustCompile(`(?m)^[ \t]*@(\w+)\.(get|post|put|patch|delete|route|api_route)\(`)
+	// These handle who is signed in without asking who is.
+	tidying = regexp.MustCompile(`(?i)^_*(in_?valid|clear|reset|delete|remove|create|make|build|new|set|store|save|update|log|format|refresh|revoke|sign_?out|encode|mint|issue)`)
+	handed  = regexp.MustCompile(`(?i)\b(\w*(?:require|ensure|check|verify|validate|authori[sz]e|authenticate|guard|protect|restrict|is|has)\w*?(?:auth|user|session|admin|role|permission|owner|member|login|logged|signed|access|jwt|token|api_?key|staff|scope)\w*|auth|authenticate|authori[sz]e|protect|jwt\w*|authMiddleware|passport\.authenticate\([^)]*\))\s*[,)\]]`)
+	anyone  = regexp.MustCompile(`(?i)(^|[/._+()\[\]-])(login|log-in|signin|sign-in|signup|sign-up|register|auth|oauth|callback|logout|signout|health\w*|ready\w*|live(ness|z)|ping|status|metrics|version|robots|sitemap|feed|rss|csp\w*|manifest|og|opengraph\w*|public|webhooks?|docs|swagger|openapi|favicon|assets|static|leads?|subscribe\w*|newsletter|contact|waitlist|feedback|track\w*|beacon|analytics|collect|vitals|demo)([/._+()\[\]-]|$)`)
+	meant   = regexp.MustCompile(`(?i)\b(public(ly)?|anonymous(ly)?|unauthenticated|anyone|everyone|no (auth\w*|sign[- ]?in|log[- ]?in|session|account)|without (auth\w*|sign\w*|log\w*|a session|an account)|open (to (all|any\w*|every\w*)|by design|on purpose)|(needs?|requires?|asks? for) no\b|(does|do) ?n[o']t (need|require|ask))`)
+	fnName  = regexp.MustCompile(`\b([A-Za-z_$][\w$]*)\s*\(`)
+	verbs   = map[string]bool{"POST": true, "PUT": true, "PATCH": true, "DELETE": true, "post": true, "put": true, "patch": true, "delete": true}
+	served  = regexp.MustCompile(`(?i)\b(\w*(?:app|router|server|api|fastify|routes?)\w*)\s*\.\s*(get|post|put|patch|delete)\s*\(`)
+	server  = regexp.MustCompile(`from\s*['"](express|hono|fastify|polka|elysia|itty-router|koa-router|@koa/router|@hono/[\w-]+)['"]|require\(\s*['"](express|hono|fastify|polka|koa-router|@koa/router)['"]\s*\)|:\s*(FastifyInstance|Express|Router|Hono)\b`)
+	wayIn   = regexp.MustCompile(`(^|/)(hooks\.server|hooks|middleware|proxy)\.[jt]s$|(^|/)(app|main|server|index)\.([cm]?[jt]s|py)$`)
+	pyDoor  = regexp.MustCompile(`(?m)^[ \t]*@(\w+)\.(get|post|put|patch|delete|route|api_route)\(`)
 )
 
 // doorsOf lists the doors in one file.
@@ -159,7 +161,8 @@ func (k *look) pyDoors(g *page) []door {
 		}
 		write := verbs[m[2]] || regexp.MustCompile(`methods\s*=\s*[\[(][^\])]*['"](POST|PUT|PATCH|DELETE)`).MatchString(deco)
 		d := k.door(g, f.name, f.line, write, deco+f.body)
-		d.open = d.open || anyone.MatchString(f.name)
+		at := regexp.MustCompile(`\(\s*['"]([^'"]*)['"]`).FindStringSubmatch(deco)
+		d.open = d.open || anyone.MatchString(f.name) || at != nil && (at[1] == "" || at[1] == "/" || strings.Contains(at[1], ":path}") || anyone.MatchString(at[1]))
 		for _, s := range shared {
 			d.asks = append(d.asks, asksIn(s)...)
 		}
@@ -173,7 +176,7 @@ func asksIn(s string) []string {
 	var out []string
 	for _, x := range asking.FindAllString(s, -1) {
 		x = strings.Trim(strings.TrimRight(x, " \t\n(<"), `'"`)
-		if !seen[x] {
+		if !seen[x] && !tidying.MatchString(x) {
 			seen[x] = true
 			out = append(out, x)
 		}
@@ -185,7 +188,11 @@ func asksIn(s string) []string {
 // door works out whether one asks, following it into functions of its own file.
 func (k *look) door(g *page, name string, line int, write bool, body string) door {
 	d := door{name: name, file: g.path, line: line, write: write}
-	d.asks = asksIn(body + k.reach(g, body, 0, map[string]bool{}))
+	all := body + k.reach(g, body, 0, map[string]bool{})
+	d.asks = asksIn(all)
+	if len(d.asks) == 0 {
+		d.asks = k.asksFor(g, all, 0)
+	}
 	// Its own comment, or one inside it, may say that this is on purpose.
 	from, to := max(line-1, 0), min(line+strings.Count(body, "\n"), len(g.lines))
 	for from > 0 && (strings.HasPrefix(strings.TrimSpace(g.lines[from-1]), "*") || strings.HasPrefix(strings.TrimSpace(g.lines[from-1]), "/") || strings.HasPrefix(strings.TrimSpace(g.lines[from-1]), "#")) {
@@ -193,6 +200,26 @@ func (k *look) door(g *page, name string, line int, write bool, body string) doo
 	}
 	d.open = anyone.MatchString(g.path) || meant.MatchString(g.comments(from, to)) || meant.MatchString(g.comments(0, 30))
 	return d
+}
+
+// asksFor looks for the question in what a door calls from other files.
+func (k *look) asksFor(g *page, body string, deep int) []string {
+	seen := map[string]bool{}
+	for _, m := range fnName.FindAllStringSubmatch(body, -1) {
+		if seen[m[1]] || g.function(m[1]) != nil {
+			continue
+		}
+		seen[m[1]] = true
+		from, f := k.calleeIn(g, m[1])
+		if f == nil || from.path == g.path {
+			continue
+		}
+		all := f.body + k.reach(from, f.body, 1, map[string]bool{m[1]: true})
+		if len(asksIn(all)) > 0 || deep < 1 && len(k.asksFor(from, all, deep+1)) > 0 {
+			return []string{m[1]}
+		}
+	}
+	return nil
 }
 
 // reach is the text of the functions in the same file that a body calls.

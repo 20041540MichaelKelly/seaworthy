@@ -9,19 +9,20 @@ import (
 )
 
 var (
-	script = regexp.MustCompile(`\.([cm]?[jt]sx?|svelte|vue|astro)$`)
-	screen = regexp.MustCompile(`\.(svelte|vue|astro|tsx|jsx)$|\.svelte\.[jt]s$|(^|/)use[A-Z]\w*\.[jt]s$`)
-	source = regexp.MustCompile(`\.([cm]?[jt]sx?|svelte|vue|astro|py|go|rb|php|java|kt|cs|rs|swift)$`)
-	tests  = regexp.MustCompile(`(?i)\.(test|spec|steps|e2e|cy|stories|story)\.|(^|/)(tests?|testing|testdata|e2e|bdd|spec|specs|cypress|playwright|__tests__|__mocks__|__fixtures__|fixtures|mocks|examples?|demos?|samples?([-_]\w+)?|bench(marks?)?|evals?|test[-_]?(utils?|helpers?|support|setup))/|[-_.](fixtures?|mocks?|stubs?|fakes?|seed)\.[cm]?[jt]sx?$|_test\.(go|py)$|(^|/)_?tests?[-_][^/]*\.\w+$|(^|/)conftest\.py$`)
-	made   = regexp.MustCompile(`(^|/)(node_modules|dist|build|out|coverage|vendor|vendored|third[-_]party|generated|__generated__|\.svelte-kit|\.next)/|\.min\.|\.d\.[cm]?ts$|\.(gen|generated|pb)\.|_pb2?\.`)
-	taken  = regexp.MustCompile(`(^|/)components/ui/`) // where shadcn puts the ones it hands out
-	tool   = regexp.MustCompile(`(^|/)(scripts?|tools?|tooling|bin|cli|hack|ci|templates?|\.[^/]+)/|\.config\.|(^|/)\.[^/]+$`)
+	script    = regexp.MustCompile(`\.([cm]?[jt]sx?|svelte|vue|astro)$`)
+	screen    = regexp.MustCompile(`\.(svelte|vue|astro|tsx|jsx)$|\.svelte\.[jt]s$|(^|/)use[A-Z]\w*\.[jt]s$`)
+	source    = regexp.MustCompile(`\.([cm]?[jt]sx?|svelte|vue|astro|py|go|rb|php|java|kt|cs|rs|swift)$`)
+	tests     = regexp.MustCompile(`(?i)\.(test|spec|steps|e2e|cy|stories|story)\.|(^|/)(tests?|testing|testdata|e2e|bdd|spec|specs|cypress|playwright|__tests__|__mocks__|__fixtures__|fixtures|mocks|examples?|demos?|samples?([-_]\w+)?|bench(marks?)?|evals?|test[-_]?(utils?|helpers?|support|setup))/|[-_.](fixtures?|mocks?|stubs?|fakes?|seed)\.[cm]?[jt]sx?$|_test\.(go|py)$|(^|/)_?tests?[-_][^/]*\.\w+$|(^|/)conftest\.py$|(^|/)[^/]*(example|sample|demo)[^/]*\.\w+$|(^|/)[\w-]*(e2e|test)[-_]\w[\w-]*/|(^|/)[\w-]+[-_](e2e|tests?)/`)
+	made      = regexp.MustCompile(`(^|/)(node_modules|dist|build|out|coverage|vendor|vendored|third[-_]party|generated|__generated__|\.svelte-kit|\.next)/|\.min\.|\.d\.[cm]?ts$|\.(gen|generated|pb)\.|_pb2?\.`)
+	hiddenDir = regexp.MustCompile(`(^|/)\.[\w-]+/`)      // settings of editors and agents
+	taken     = regexp.MustCompile(`(^|/)components/ui/`) // where shadcn puts the ones it hands out
+	tool      = regexp.MustCompile(`(^|/)(scripts?|tools?|tooling|bin|cli|hack|ci|templates?|\.[^/]+)/|\.config\.|(^|/)\.[^/]+$`)
 )
 
 // product says whether a file is part of what is shipped: not a test, not
 // generated, and not somebody else's.
 func product(p string) bool {
-	return source.MatchString(p) && !tests.MatchString(p) && !made.MatchString(p) && !taken.MatchString(p)
+	return source.MatchString(p) && !hiddenDir.MatchString(p) && !tests.MatchString(p) && !made.MatchString(p) && !taken.MatchString(p)
 }
 
 // blank returns a file twice, each the same length as the original so that

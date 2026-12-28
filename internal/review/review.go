@@ -31,6 +31,7 @@ type page struct {
 	lines, bare []string // as written, and without comments
 	funcs       []function
 	cut         bool // funcs is filled in
+	brings      map[string][2]string
 }
 
 type look struct {
@@ -65,7 +66,6 @@ var rules = []struct {
 	{"lists", (*look).lists},
 	{"languages", (*look).languages},
 	{"versions", (*look).versions},
-	{"settings", (*look).settings},
 	{"screens", (*look).screens},
 	{"unfinished", (*look).unfinished},
 	{"unused", (*look).unused},
@@ -171,6 +171,13 @@ func (k *look) read(t *gitx.Tree, tag, p string) *page {
 	g.lines = strings.Split(g.text, "\n")
 	k.pages[tag+p] = g
 	return g
+}
+
+func (g *page) imports() map[string][2]string {
+	if g.brings == nil {
+		g.brings = imports(g.code)
+	}
+	return g.brings
 }
 
 func (g *page) functions() []function {

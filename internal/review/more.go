@@ -20,11 +20,11 @@ var slips = []struct {
 	re, unless  *regexp.Regexp
 	why, fix    string
 }{
-	{"first-only", "Replaces only the first one", regexp.MustCompile(`\.replace\(\s*(?:"(?:\\[rnt]|[ ,._\-&<>'|/+;:#])"|'(?:\\[rnt]|[ ,._\-&<>"|/+;:#])')\s*,`), regexp.MustCompile(`\b(?:protocol|hash|search|pathname|origin)\s*\??\.replace\(|\breplace\([^)]*\)\s*\.replace\(|["']\.["']\s*,\s*["'],["']|["'],["']\s*,\s*["']\.["']`),
+	{"first-only", "Replaces only the first one", regexp.MustCompile(`\.replace\(\s*(?:"(?:\\[rnt]|['<>&]|\\")"|'(?:\\[rnt]|["<>&]|\\')')\s*,`), nil,
 		"Given text instead of a pattern, replace stops after one.", "Use replaceAll, if they should all go."},
-	{"half-escaped", "Escapes a character, but not the backslash it escapes it with", regexp.MustCompile(`\.replace(?:All)?\(\s*(?:/(?:\\?[^/\\\s]|\\")/g|"[^"\\]"|'[^'\\]')\s*,\s*["'` + "`" + `]\\\\(?:[^"'` + "`" + `\s]|\$&)["'` + "`" + `]`), regexp.MustCompile(`\\\\\\\\|\[[^\]]*\\\\`),
+	{"half-escaped", "Escapes a quote, but not the backslash it escapes it with", regexp.MustCompile("\\.replace(?:All)?\\(\\s*(?:/\\\\?[\"'`|]/g|\"['`|]\"|'[\"`|]')\\s*,\\s*[\"'`]\\\\\\\\(?:\\\\?[\"'`|]|\\$&)"), regexp.MustCompile(`/\\\\/g|\[[^\]]*\\\\`),
 		"Text that ends in a backslash undoes it.", "Escape backslashes first."},
-	{"zero-is-missing", "Treats 0 as if nothing had been given", regexp.MustCompile(`\.filter\(\s*\(?(\w+)\)?\s*=>\s*!?\s*\w+(?:\??\.\w+)*\??\.(?:order|index|idx|position|rank|priority|row|col|column|offset|lat|lng|latitude|longitude|start)\s*\)|\bif\s*\(\s*!\s*(?:\w+\??\.)*(?:index|idx|lat|lng|latitude|longitude)\s*\)|\b(?:order|index|idx|position|rank|opacity|volume|latitude|longitude|temperature)\s*\|\|\s*(?:[1-9]|0?\.\d|-1)`), nil,
+	{"zero-is-missing", "Treats 0 as if nothing had been given", regexp.MustCompile(`\.filter\(\s*\(?(\w+)\)?\s*=>\s*!?\s*\w+(?:\??\.\w+)*\??\.(?:order|index|idx|position|rank|priority|row|col|column|offset|lat|lng|latitude|longitude|start)\s*\)|\b(?:order|index|idx|position|rank|opacity|volume|latitude|longitude|temperature)\s*\|\|\s*(?:[1-9]|0?\.\d|-1)`), nil,
 		"0 is a fair answer here, and it counts as no answer.", "Compare with undefined or null, or use ??."},
 	{"empty-is-true", "An empty list passes this test, and then has no first one", regexp.MustCompile(`\b(\w+)\s*\?\s*(\w+)\[0\]\s*\.`), nil,
 		"A list with nothing in it still counts as true.", "Check its length, or write ?.[0]?."},
@@ -32,7 +32,7 @@ var slips = []struct {
 		"A comparison with nothing is always false.", "Say what should happen at the end of the list."},
 	{"made-up", "Makes a number up", regexp.MustCompile(`(?i)\b\w*(?:count|total|amount|score|days|hours|price|cost|views|likes|revenue|stock|rating|progress|percent|temperature|balance|users|visitors|sales|growth|usage|latency|uptime|confidence|accuracy)\w*\s*[:=][^=;\n]*\bMath\.random\(`), nil,
 		"Whoever reads it will take it for a fact.", "Show the real one, or nothing until there is one."},
-	{"bare-commas", "Writes values between commas as they are", regexp.MustCompile(`\.join\(\s*["'],["']\s*\)[^;]{0,60}\.join\(\s*["'` + "`" + `]\\r?\\?n?["'` + "`" + `]\s*\)`), regexp.MustCompile(`(?i)quote|escape|replace|JSON\.stringify|csv\w*\(|"\$\{`),
+	{"bare-commas", "Writes values between commas as they are", regexp.MustCompile(`\.join\(\s*["'],["']\s*\)[^;]{0,60}\.join\(\s*["'` + "`" + `]\\r?\\?n?["'` + "`" + `]\s*\)`), regexp.MustCompile(`(?i)quote|esc\w*\b|replace|JSON\.stringify|csv\w*\b.*\(|cell\w*\)|"\$\{`),
 		"A value with a comma, a quote or a new line in it moves every column after it.", "Put quotes round each value, and double any quote inside it."},
 }
 
@@ -50,7 +50,7 @@ func (k *look) slips() {
 			t := code[l.N-1]
 			for _, s := range slips {
 				m := s.re.FindStringSubmatch(t)
-				if m == nil || s.unless != nil && s.unless.MatchString(t) || g.explained(l.N) || s.rule == "empty-is-true" && m[1] != m[2] {
+				if m == nil || s.rule == "bare-commas" && !regexp.MustCompile(`(?i)csv|rows|header|column|export`).MatchString(t) || s.unless != nil && s.unless.MatchString(t) || g.explained(l.N) || s.rule == "empty-is-true" && m[1] != m[2] {
 					continue
 				}
 				k.also(s.rule, c.Path, l.N, s.title, clip(t, 90), s.why, s.fix)
@@ -327,7 +327,7 @@ func (k *look) missing() {
 		}
 	}
 	for _, c := range k.every {
-		if !runner.MatchString(c.Path) {
+		if !runner.MatchString(c.Path) || regexp.MustCompile(`(^|/)(templates?|skills)/`).MatchString(c.Path) {
 			continue
 		}
 		at := newLines(c).at
@@ -467,7 +467,7 @@ func (k *look) unreadAnswers() {
 				rest = rest[:e[0]]
 			}
 			q := regexp.QuoteMeta(name)
-			if regexp.MustCompile(`\b`+q+`\s*\.\s*json\(`).MatchString(rest) && !regexp.MustCompile(`\b`+q+`\s*\??\.\s*(ok|status|redirected|type)\b|\breturn\s+`+q+`\s*[;,)}\n]|\b(check\w*|assert\w*|ensure\w*|throw\w*|handle\w*|parse\w*)\s*\(\s*`+q+`\b|\{[^}]*\bok\b[^}]*\}\s*=\s*`+q+`\b`).MatchString(rest) && !g.explained(n) {
+			if regexp.MustCompile(`\b`+q+`\s*\.\s*json\(`).MatchString(rest) && !regexp.MustCompile(`\b`+q+`\s*\??\.\s*(ok|status|redirected|type)\b|\breturn\s+`+q+`\s*[;,)}\n]|\b(check\w*|assert\w*|ensure\w*|throw\w*|handle\w*|parse\w*)\s*\(\s*`+q+`\b|\{[^}]*\bok\b[^}]*\}\s*=\s*`+q+`\b`).MatchString(rest) && !g.explained(n) && !regexp.MustCompile(`\.\s*(success|ok|error|errors|message|status|detail)\b`).MatchString(rest) {
 				k.say("unread-answer", model.Warn, c.Path, n, "Reads the answer without looking whether the request worked", "fetch does not fail on a 404 or a 500, so an error page is read as if it were the data.", "Check "+name+".ok first.")
 			}
 		}

@@ -83,6 +83,8 @@ func TestReview(t *testing.T) {
 		{"one that asks", asks(4, nil), files{"src/routes/api/order/+server.ts": "export const POST = async (event) => save(await requireUser(event));\n"}, nil},
 		{"one that asks in a function of its own", asks(4, nil), files{"src/routes/api/order/+server.ts": "async function mine(event) { return requireUser(event); }\nexport const POST = async (event) => save(await mine(event));\n"}, nil},
 		{"one whose comment says why", asks(4, nil), files{"src/routes/api/order/+server.ts": "// Anyone may post here: it is the contact form.\nexport const POST = async ({ request }) => save(await request.json());\n"}, nil},
+		{"one that asks in another file", asks(4, files{"src/lib/owner.ts": "export async function ownerOf(event) {\n  const me = await requireUser(event);\n  return me.id;\n}\n"}), files{"src/routes/api/order/+server.ts": "import { ownerOf } from '$lib/owner';\nexport const POST = async (event) => save(await ownerOf(event));\n"}, nil},
+		{"one that only clears it", asks(4, nil), files{"src/routes/api/order/+server.ts": "export const POST = async (event) => { clearSession(event); return save(event); };\n"}, []string{"open-door src/routes/api/order/+server.ts:1"}},
 		{"signing in cannot ask who you are", asks(4, nil), files{"src/routes/api/login/+server.ts": "export const POST = async ({ request }) => start(await request.json());\n"}, nil},
 		{"an app where few ask", asks(2, nil), files{"src/routes/api/order/+server.ts": "export const POST = async ({ request }) => save(await request.json());\n"}, nil},
 		{"reading is compared with reading", asks(4, nil), files{"src/routes/api/list/+server.ts": "export const GET = async () => all();\n"}, nil},
@@ -106,8 +108,9 @@ func TestReview(t *testing.T) {
 		{"a secret sent to every browser", nil, files{"src/a.ts": "const k = import.meta.env.VITE_SERVICE_ROLE_KEY;\n", "src/b.ts": "const k = import.meta.env.VITE_GEMINI_API_KEY;\nconst m = import.meta.env.VITE_MAPS_KEY;\n", "README.md": "VITE_SERVICE_ROLE_KEY VITE_GEMINI_API_KEY VITE_MAPS_KEY\n"}, []string{"secret-shown src/a.ts:1", "secret-shown src/b.ts:1"}},
 
 		// Risky lines.
-		{"text as it stands", nil, files{"src/A.svelte": "<p>{@html note}</p>\n<p>{@html sanitize(note)}</p>\n"}, []string{"unescaped-html src/A.svelte:1"}},
-		{"a query out of text", nil, files{"src/a.ts": "await db.query(`select * from users where id = ${id}`);\nawait db.query('select * from users where id = $1', [id]);\nawait sql`select * from users where id = ${id}`;\n"}, []string{"sql-from-text src/a.ts:1"}},
+		{"text as it stands", nil, files{"src/A.svelte": "<script>\nlet note = marked.parse(text);\n</script>\n<p>{@html note}</p>\n<p>{@html escape(note)}</p>\n", "src/b.js": "card.innerHTML = `<b>${user.name}</b>`;\ncard.innerHTML = `<b>${escapeHtml(user.name)}</b>`;\ncard.innerHTML = '';\nlist.innerHTML = `<i class=\"${open ? 'a' : 'b'}\">${rows.length}</i>`;\n"}, []string{"unescaped-html src/A.svelte:4", "unescaped-html src/b.js:1"}},
+		{"cleaned first", nil, files{"src/A.svelte": "<script>\nimport DOMPurify from 'dompurify';\nlet note = DOMPurify.sanitize(marked.parse(text));\n</script>\n<p>{@html note}</p>\n"}, nil},
+		{"a query out of text", nil, files{"src/a.ts": "await db.query(`select * from users where id = ${id}`);\nawait db.query(`select * from ${table}`);\nconst r = db.prepare('select a from b').all() as Array<{ a: string }>;\nawait db.query('select * from users where id = $1', [id]);\nawait sql`select * from users where id = ${id}`;\n"}, []string{"sql-from-text src/a.ts:1"}},
 		{"a query out of text, Python", nil, files{"a.py": "cur.execute(f\"select * from users where id = {id}\")\ncur.execute('select * from users where id = %s', (id,))\n"}, []string{"sql-from-text a.py:1"}},
 		{"a command out of text", nil, files{"src/a.ts": "execSync(`convert ${name} out.png`);\nexecFile('convert', [name]);\n"}, []string{"shell-from-text src/a.ts:1"}},
 		{"a predictable token", nil, files{"src/a.ts": "const resetToken = Math.random().toString(36);\nconst jitter = Math.random() * 100;\n"}, []string{"weak-random src/a.ts:1"}},
@@ -136,13 +139,11 @@ func TestReview(t *testing.T) {
 		{"forEach with async", nil, files{"src/a.ts": "export async function go(xs) {\n  xs.forEach(async (x) => { await send(x); });\n}\n"}, []string{"not-awaited src/a.ts:2"}},
 
 		// Failures nobody hears of.
-		{"a failure that looks like nothing", nil, files{"src/a.ts": "export async function list() {\n  try {\n    return await db.all();\n  } catch {\n    return [];\n  }\n}\n"}, []string{"hides-failure src/a.ts:4"}},
-		{"with a reason", nil, files{"src/a.ts": "export async function list() {\n  try {\n    return await db.all();\n  } catch {\n    // The list is optional: the page works without it.\n    return [];\n  }\n}\n"}, nil},
-		{"with a comment that is no reason", nil, files{"src/a.ts": "export async function list() {\n  try {\n    return await db.all();\n  } catch {\n    // Return empty array\n    return [];\n  }\n}\n"}, []string{"hides-failure src/a.ts:4"}},
-		{"what is done all over already", files{"src/1.ts": "a().catch(() => null);\n", "src/2.ts": "a().catch(() => null);\n", "src/3.ts": "a().catch(() => null);\n", "src/4.ts": "a().catch(() => null);\n", "src/5.ts": "a().catch(() => null);\n"}, files{"src/6.ts": "a().catch(() => null);\n"}, nil},
-		{"text that is not an address", nil, files{"src/a.ts": "export function parse(s) {\n  try {\n    return new URL(s);\n  } catch {\n    return null;\n  }\n}\n"}, nil},
-		{"one that is logged", nil, files{"src/a.ts": "export async function list() {\n  try {\n    return await db.all();\n  } catch (e) {\n    console.error(e);\n    return [];\n  }\n}\n"}, nil},
-		{"Python", nil, files{"a.py": "def load():\n    try:\n        return fetch()\n    except Exception:\n        return []\n"}, []string{"hides-failure a.py:4"}},
+		{"an error in hand, and not a word", nil, files{"src/a.ts": "export async function list() {\n  const { data, error } = await db.from('x').select();\n  if (error || !data) return [];\n  return data;\n}\n"}, []string{"hides-failure src/a.ts:3"}},
+		{"with a reason", nil, files{"src/a.ts": "export async function list() {\n  const { data, error } = await db.from('x').select();\n  // The list is optional: the page works without it.\n  if (error) return [];\n  return data;\n}\n"}, nil},
+		{"with a comment that is no reason", nil, files{"src/a.ts": "export async function list() {\n  const { data, error } = await db.from('x').select();\n  // Return an empty list\n  if (error) return [];\n  return data;\n}\n"}, []string{"hides-failure src/a.ts:4"}},
+		{"what is done all over already", files{"src/1.ts": "if (err) return null;\n", "src/2.ts": "if (err) return null;\n", "src/3.ts": "if (err) return null;\n", "src/4.ts": "if (err) return null;\n", "src/5.ts": "if (err) return null;\n"}, files{"src/6.ts": "if (err) return null;\n"}, nil},
+		{"one that is logged", nil, files{"src/a.ts": "export async function list() {\n  const { data, error } = await db.from('x').select();\n  if (error) {\n    console.error(error);\n    return [];\n  }\n  return data;\n}\n"}, nil},
 		{"refuses and goes on", nil, files{"src/a.js": "function pay(req, res) {\n  if (!req.user) {\n    res.status(401).json({ error: 'no' });\n  }\n  charge(req.body);\n  if (!req.body) {\n    res.status(400).end();\n    return;\n  }\n  if (req.x) {\n    res.status(400).end();\n  } else {\n    ok();\n  }\n}\n"}, []string{"goes-on src/a.js:2"}},
 
 		// Kept in two places.
@@ -151,18 +152,19 @@ func TestReview(t *testing.T) {
 		{"added to both", files{"src/kinds.ts": "export type Kind = 'talk' | 'lab' | 'note' | 'quiz';\n", "src/check.ts": "const kinds = ['talk', 'lab', 'note', 'quiz'];\n"}, files{"src/kinds.ts": "export type Kind = 'talk' | 'lab' | 'note' | 'quiz' | 'video';\n", "src/check.ts": "const kinds = ['talk', 'lab', 'note', 'quiz', 'video'];\n"}, nil},
 		{"lists that were never alike", files{"src/kinds.ts": "export type Kind = 'talk' | 'lab' | 'note' | 'quiz';\n", "src/check.ts": "const kinds = ['talk', 'lab', 'note'];\n"}, files{"src/kinds.ts": "export type Kind = 'talk' | 'lab' | 'note' | 'quiz' | 'video';\n"}, nil},
 		{"a value changed in one place", files{"src/a.ts": "export const MAX_UPLOAD_BYTES = 5000000;\n", "web/b.ts": "const MAX_UPLOAD_BYTES = 5000000;\n"}, files{"src/a.ts": "export const MAX_UPLOAD_BYTES = 9000000;\n"}, []string{"half-changed web/b.ts:1"}},
+		{"one of two that fit answers it", files{"package.json": "{}", "src/routes/api/orders/[id]/+server.ts": "export const DELETE = () => 1;\n", "src/routes/api/orders/names/+server.ts": "export const POST = () => 1;\n"}, files{"src/lib/a.ts": "const c = await fetch(`/api/orders/${id}`, { method: 'DELETE' });\n"}, nil},
 		{"nothing answers it", files{"package.json": "{}", "src/routes/api/orders/[id]/+server.ts": "export const GET = () => 1;\n"}, files{"src/lib/a.ts": "const a = await fetch(`/api/orders/${id}`);\nconst b = await fetch('/api/order');\nconst c = await fetch(`/api/orders/${id}`, { method: 'DELETE' });\n"}, []string{"no-such-door src/lib/a.ts:2", "no-such-door src/lib/a.ts:3"}},
 
 		// Lines that do less than they seem to.
-		{"only the first one", nil, files{"src/a.ts": "a = b.replace(' ', '_');\na = b.replaceAll(' ', '_');\na = b.replace(/ /g, '_');\na = b.replace('Mr ', '');\n"}, []string{"first-only src/a.ts:1"}},
-		{"a backslash that is left alone", nil, files{"src/a.ts": "a = b.replace(/\\|/g, \"\\\\|\");\na = b.replace(/\\\\/g, \"\\\\\\\\\").replace(/\\|/g, \"\\\\|\");\n"}, []string{"half-escaped src/a.ts:1"}},
+		{"only the first one", nil, files{"src/a.ts": "a = b.replace(\"\\r\", '');\na = b.replaceAll(\"\\r\", '');\na = b.replace(/\\r/g, '');\na = b.replace('-', '');\n"}, []string{"first-only src/a.ts:1"}},
+		{"a backslash that is left alone", nil, files{"src/a.ts": "a = b.replace(/\\|/g, \"\\\\|\");\na = b.replace(/\\\\/g, \"\\\\\\\\\").replace(/\\|/g, \"\\\\|\");\na = b.replace(/\\./g, \"\\\\.\");\n"}, []string{"half-escaped src/a.ts:1"}},
 		{"nought counts as nothing", nil, files{"src/a.ts": "a = xs.filter((x) => x.order);\nb = xs.filter((x) => x.name);\nc = p.opacity || 1;\nd = p.opacity ?? 1;\n"}, []string{"zero-is-missing src/a.ts:1"}},
 		{"a first one that may not be there", nil, files{"src/a.ts": "a = rows ? rows[0].id : 1;\nb = rows?.[0]?.id ?? 1;\n"}, []string{"empty-is-true src/a.ts:1"}},
 		{"after the last one", nil, files{"src/a.ts": "a = today <= Date.parse(weeks[i + 1]?.date);\n"}, []string{"no-next src/a.ts:1"}},
 		{"a file of values between commas", nil, files{"src/a.ts": "a = rows.map((r) => r.join(',')).join('\\n');\nb = rows.map((r) => r.map(quote).join(',')).join('\\n');\n"}, []string{"bare-commas src/a.ts:1"}},
 		{"one of two put right", files{"src/a.ts": "const total = price * count + price * rate;\n", "src/b.ts": "x();\nconst total = price * count + price * rate;\n"}, files{"src/a.ts": "const total = price * count + price * count * rate;\n"}, []string{"half-fixed src/a.ts:1"}},
 		{"both put right", files{"src/a.ts": "const total = price * count + price * rate;\n", "src/b.ts": "x();\nconst total = price * count + price * rate;\n"}, files{"src/a.ts": "const total = price * count + price * count * rate;\n", "src/b.ts": "x();\nconst total = price * count + price * count * rate;\n"}, nil},
-		{"an answer nobody looked at", nil, files{"src/a.ts": "export async function a() {\n  const res = await fetch('/x');\n  return res.json();\n}\nexport async function b() {\n  const res = await fetch('/x');\n  if (!res.ok) throw new Error('x');\n  return res.json();\n}\n"}, []string{"unread-answer src/a.ts:2"}},
+		{"an answer nobody looked at", nil, files{"src/a.ts": "export async function a() {\n  const res = await fetch('/x');\n  return res.json();\n}\nexport async function b() {\n  const res = await fetch('/x');\n  if (!res.ok) throw new Error('x');\n  return res.json();\n}\nexport async function c() {\n  const res = await fetch('/x');\n  const d = await res.json();\n  if (d.error) throw new Error(d.error);\n}\n"}, []string{"unread-answer src/a.ts:2"}},
 		{"no time limit", nil, files{"a.py": "r = requests.get(url)\nr = requests.get(url, timeout=5)\n"}, []string{"no-time-limit a.py:1"}},
 
 		// More risky lines.
@@ -188,7 +190,6 @@ func TestReview(t *testing.T) {
 		{"two versions of one package", files{"package.json": `{"dependencies":{"katex":"^0.16.8"}}`, "src/app.html": "<link href=\"https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css\">\n"}, files{"package.json": `{"dependencies":{"katex":"^0.18.1"}}`}, []string{"two-versions src/app.html:1"}},
 
 		// The rest.
-		{"a setting nobody knows of", files{"README.md": "OLD_KEY\n"}, files{"src/a.ts": "const a = process.env.NEW_KEY;\nconst b = process.env.OLD_KEY;\nconst c = process.env.NODE_ENV;\n"}, []string{"unknown-setting src/a.ts:1"}},
 		{"a timer that is never stopped", nil, files{"src/A.svelte": "<script>\nonMount(() => { setInterval(tick, 1000); });\n</script>\n"}, []string{"never-stopped src/A.svelte:2"}},
 		{"one that is", nil, files{"src/A.svelte": "<script>\nonMount(() => { const t = setInterval(tick, 1000); return () => clearInterval(t); });\n</script>\n"}, nil},
 		{"an answer that comes back late", nil, files{"src/A.tsx": "export function A({ id }) {\n  useEffect(() => {\n    fetch('/x/' + id).then((r) => r.json()).then((d) => setData(d));\n  }, [id]);\n}\n"}, []string{"late-answer src/A.tsx:2"}},
