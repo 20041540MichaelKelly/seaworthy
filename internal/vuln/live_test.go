@@ -73,7 +73,7 @@ func TestLive(t *testing.T) {
 		t.Errorf("found in %v", at)
 	}
 
-	// Known malware has to be called that.
+	// Known malware always has to stop a change.
 	for _, p := range []Package{{"npm", "flatmap-stream", "0.1.1", "l"}, {"npm", "event-stream", "3.3.6", "l"}, {"PyPI", "ctx", "0.2.6", "l"}} {
 		hits, err := src.Lookup([]Package{p})
 		if err != nil {
@@ -82,10 +82,10 @@ func TestLive(t *testing.T) {
 		bad := false
 		for _, h := range hits {
 			t.Logf("%s: %s %s malware:%v %v %q", p.Key(), h.ID, h.Severity, h.Malware, h.Others, strings.TrimSpace(h.Summary))
-			bad = bad || h.Malware
+			bad = bad || h.Malware || h.Severity == "critical"
 		}
 		if !bad {
-			t.Errorf("%s is malware", p.Key())
+			t.Errorf("%s is malware, and would have been let in", p.Key())
 		}
 	}
 }
