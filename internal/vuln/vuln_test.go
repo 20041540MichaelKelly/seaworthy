@@ -69,7 +69,8 @@ func TestLookup(t *testing.T) {
 		"GO-1":   `{"id":"GO-1","details":"Long story\nmore","aliases":["CVE-2","GHSA-b"],"affected":[{"package":{"ecosystem":"Go","name":"golang.org/x/net"},"ranges":[{"type":"SEMVER","events":[{"fixed":"0.7.0"}]}]}]}`,
 		"GHSA-b": `{"id":"GHSA-b","aliases":["CVE-2"],"severity":[{"type":"CVSS_V3","score":"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}]}`,
 		"GHSA-w": `{"id":"GHSA-w","withdrawn":"2024-01-01T00:00:00Z"}`,
-		"MAL-1":  `{"id":"MAL-1","summary":"Steals tokens"}`,
+		"MAL-1":  `{"id":"MAL-1","summary":"Steals tokens","aliases":["GHSA-m"]}`,
+		"GHSA-m": `{"id":"GHSA-m","summary":"Malware in evil","aliases":["MAL-1"],"database_specific":{"severity":"CRITICAL"}}`,
 	}
 	calls := 0
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -95,7 +96,7 @@ func TestLookup(t *testing.T) {
 			case q.Package.Name == "golang.org/x/net":
 				out = append(out, `{"vulns":[{"id":"GO-1"},{"id":"GHSA-b"}]}`)
 			case q.Package.Name == "evil":
-				out = append(out, `{"vulns":[{"id":"MAL-1"}]}`)
+				out = append(out, `{"vulns":[{"id":"GHSA-m"},{"id":"MAL-1"}]}`)
 			default:
 				out = append(out, `{}`)
 			}
@@ -112,7 +113,7 @@ func TestLookup(t *testing.T) {
 	for _, h := range hs {
 		got = append(got, fmt.Sprintf("%s %s %s fixed:%s malware:%v", h.Package.Name, h.ID, h.Severity, h.Fixed, h.Malware))
 	}
-	want := "a CVE-1 high fixed:1.4.0 malware:false\ngolang.org/x/net CVE-2 critical fixed:0.7.0 malware:false\nevil MAL-1 unknown fixed: malware:true"
+	want := "a CVE-1 high fixed:1.4.0 malware:false\ngolang.org/x/net CVE-2 critical fixed:0.7.0 malware:false\nevil MAL-1 critical fixed: malware:true"
 	if strings.Join(got, "\n") != want || calls != 2 {
 		t.Errorf("%d calls, got\n%s", calls, strings.Join(got, "\n"))
 	}

@@ -319,7 +319,7 @@ func (o *OSV) merge(p Package, ids map[string]bool) []Hit {
 		}
 		if at < 0 {
 			at = len(out)
-			out = append(out, Hit{Package: p, Summary: sum, Severity: sev, Fixed: fixed(r, p), Malware: strings.HasPrefix(id, "MAL-")})
+			out = append(out, Hit{Package: p, Summary: sum, Severity: sev, Fixed: fixed(r, p)})
 		}
 		h := &out[at]
 		if Rank(sev) > Rank(h.Severity) {
@@ -332,6 +332,7 @@ func (o *OSV) merge(p Package, ids map[string]bool) []Hit {
 			h.Fixed = fixed(r, p)
 		}
 		for _, n := range names {
+			h.Malware = h.Malware || strings.HasPrefix(n, "MAL-") // GitHub's record of the same thing may come first
 			where[n] = at
 			if !contains(h.Others, n) {
 				h.Others = append(h.Others, n)
