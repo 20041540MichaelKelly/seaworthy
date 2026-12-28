@@ -523,12 +523,28 @@ func (s *Session) stacks(plan *model.Plan, slots map[string]*model.Slot) map[str
 				out[b.Name] = map[string]bool{}
 			}
 			out[b.Name][a.Name] = true
-			if slots[a.Name] != nil && slots[b.Name] == nil {
+			if slots[a.Name] != nil && (slots[b.Name] == nil || s.inherits(b, a)) {
 				slots[b.Name] = &model.Slot{Name: b.Name, Place: model.Hold, WaitFor: a.Name, Reason: "it is built on top of that pull request"}
 			}
 		}
 	}
 	return out
+}
+
+// inherits says whether all that stops a pull request is a conflict that came
+// with the one it is built on, so that there is nothing to settle in it.
+func (s *Session) inherits(p, under *model.PR) bool {
+	mine, theirs := s.clash[p.Name], map[string]bool{}
+	for _, f := range s.clash[under.Name] {
+		theirs[f] = true
+	}
+	for _, f := range mine {
+		if !theirs[f] {
+			return false
+		}
+	}
+	bad := p.Problems(model.Block)
+	return len(mine) > 0 && len(bad) == 1 && bad[0].Rule == "conflict"
 }
 
 func firstProblem(p *model.PR) string {

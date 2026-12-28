@@ -69,3 +69,38 @@ jobs:
           jq -e '.pr.verdict == "block" and ([.pr.checks[] | select(.status == "unknown")] == []) and ([.pr.checks[].name] | contains(["security", "tests", "effects"]))' "$RUNNER_TEMP/seaworthy/report.json"
           jq -e '.pr.checks[] | select(.name == "security") | .status == "block" and (tostring | contains("CVE-2021-44906"))' "$RUNNER_TEMP/seaworthy/report.json"
           test '${{ steps.check.outcome }}' = failure
+
+  # A workspace that asks for a newer Node than the machine has, and for pnpm, which that Node no longer brings.
+  # Its package has no tests of its own: they are at the root. The change is a good one, so the answer has to be that it can go in.
+  workspace:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: seaworthy, persist-credentials: false }
+      - name: Make a small workspace
+        run: |
+          git init -q -b main . && git config user.name CI && git config user.email ci@example.com
+          printf 'seaworthy/\nnode_modules/\n' > .gitignore && echo 26.13.0 > .nvmrc
+          echo '{ "name": "shop", "private": true, "type": "module", "packageManager": "pnpm@11.24.0", "scripts": { "test": "node --test tests/*.test.js" }, "devDependencies": { "ms": "2.1.3" } }' > package.json
+          echo 'packages: ["packages/*"]' > pnpm-workspace.yaml && mkdir -p packages/price tests
+          echo '{ "name": "price", "type": "module" }' > packages/price/package.json
+          echo 'export const price = (n) => n * 100;' > packages/price/price.js
+          t() { echo "import test from 'node:test'; import assert from 'node:assert'; import 'ms'; import { price } from '../packages/price/price.js'; test('Node', () => assert.ok(parseInt(process.versions.node) >= 26)); test('price', () => { $1 });" > tests/price.test.js; }
+          t 'assert.equal(price(1), 100);'
+          npx --yes pnpm@11.24.0 install --lockfile-only && git add -A && git commit -qm 'A shop' && git switch -qc groups
+          echo 'export const price = (n) => (n > 9 ? n * 90 : n * 100);' > packages/price/price.js
+          t 'assert.equal(price(1), 100); assert.equal(price(9), 900); assert.equal(price(10), 900);'
+          git add -A && git commit -qm 'Cheaper for groups'
+      - uses: ./seaworthy
+        with:
+          command: check
+          base: main
+          head: groups
+      - name: Its tests were run, on that Node, and proved it
+        if: always()
+        run: |
+          jq '.pr | {verdict, checks: [.checks[] | {name, status, summary, findings}]}' "$RUNNER_TEMP/seaworthy/report.json"
+          jq -e '.pr.checks[] | select(.name == "tests") | .status != "block" and .status != "unknown" and (.summary | contains("fail without the change"))' "$RUNNER_TEMP/seaworthy/report.json"
+          jq -e '.pr.checks[] | select(.name == "effects") | .status != "unknown"' "$RUNNER_TEMP/seaworthy/report.json"

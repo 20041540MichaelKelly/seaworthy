@@ -55,6 +55,9 @@ func Test(p string) bool {
 	return runnable.MatchString(p) || strings.HasSuffix(p, "_test.go") || pyTest.MatchString(p) || placed.MatchString(p) && !support.MatchString(p) && !declared.MatchString(p)
 }
 
+// Script reports whether a path is a JavaScript or TypeScript file that a test runner starts by itself.
+func Script(p string) bool { return runnable.MatchString(p) && !skipped.MatchString(p) }
+
 func watched(p string) bool {
 	if isGo(p) {
 		return codeGo(p) && !Test(p) && !encoded.MatchString(p)

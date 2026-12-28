@@ -413,7 +413,8 @@ func (e *evidence) compare(c *effects.Change, files [][2]string, tests map[strin
 		mixed     bool                // its Go packages also hold the other version's tests
 		foreign   bool                // it has tests of the other version, in any language
 		cmd       string
-		loose     bool // its command has been taken to pieces
+		loose     bool     // its command has been taken to pieces
+		near      []string // tests that load something the change reaches
 		res       gitx.Result
 	}
 	// own leaves a side with only its own tests. The tests of one version need
@@ -453,11 +454,12 @@ func (e *evidence) compare(c *effects.Change, files [][2]string, tests map[strin
 			return nil, nil, nil, err
 		}
 		defer os.RemoveAll(s.rec)
-		if err := effects.Recorder(s.rec, wt.Dir); err != nil {
+		if err := effects.Recorder(s.rec, wt.Dir, c.Reached(s.n == 0)); err != nil {
 			return nil, nil, nil, err
 		}
 		over := map[string][]byte{}
 		near, far := s.tree.Tests(s.from)
+		s.near = near
 		for _, f := range far { // they cannot notice this change, and would only take time
 			over[f] = nil
 		}
@@ -540,7 +542,7 @@ func (e *evidence) compare(c *effects.Change, files [][2]string, tests map[strin
 		}
 		limit := e.limit()
 		if s.foreign { // what a change mends may be code that never ends, and its new test will find it
-			limit = max(limit/4, time.Minute)
+			limit = max(limit/2, time.Minute)
 		}
 		res, err := gitx.Run(s.wt.Dir, limit, append(env, "PATH="+filepath.Join(s.wt.Dir, "node_modules", ".bin")+string(os.PathListSeparator)+os.Getenv("PATH")), "sh", "-c", s.cmd)
 		if err != nil {
@@ -609,6 +611,31 @@ func (e *evidence) compare(c *effects.Change, files [][2]string, tests map[strin
 			return nil, nil, nil, err
 		}
 	}
+	// Loading something is not the same as calling it. Only the tests that called
+	// what the change touches can have noticed it, so the others are not run again.
+	fewer := len(before.Tests) > 0 && !before.Unsure
+	first := ""
+	for _, s := range sides {
+		if first == "" {
+			first = s.firstTest
+		}
+	}
+	if fewer {
+		if at := earliest(before.Tests); at != "" {
+			first = at
+		}
+		for _, s := range sides {
+			gone := map[string][]byte{}
+			for _, f := range append(keys(tests), s.near...) {
+				if effects.Script(f) && !before.Tests[f] && f != first {
+					gone[f] = nil
+				}
+			}
+			if err := write(s.wt.Dir, gone); err != nil {
+				return nil, nil, nil, err
+			}
+		}
+	}
 	extra := [2]map[string][]byte{}
 	extra[0], extra[1] = c.ReplayGo(before)
 	for i, s := range sides {
@@ -623,10 +650,6 @@ func (e *evidence) compare(c *effects.Change, files [][2]string, tests map[strin
 			}
 		}
 		extra[0] = nil
-	}
-	first := sides[0].firstTest
-	if first == "" {
-		first = sides[1].firstTest
 	}
 	name := effects.Beside(path.Join(path.Dir(first), "seaworthy"), first, "again")
 	runner := ""
@@ -648,6 +671,12 @@ func (e *evidence) compare(c *effects.Change, files [][2]string, tests map[strin
 			return nil, nil, nil, err
 		}
 	}
+	if fewer && runner == "vitest" && takes.MatchString(cmd) && sides[0].cmd == cmd { // tests can have names only their runner knows
+		list := append(keys(before.Tests), name)
+		for _, s := range sides {
+			s.cmd += quoted(list)
+		}
+	}
 	var again *effects.Record
 	var err0, err1 error
 	if took > together {
@@ -658,7 +687,7 @@ func (e *evidence) compare(c *effects.Change, files [][2]string, tests map[strin
 		// Some tests cannot run beside each other. Where one failed that may have
 		// failed for that, and it would make a difference, what they gave is thrown away.
 		as := func(k string) string { return k }
-		if err0 != nil || sides[0].res.Code != 0 && (alone.Code == 0 || only == "" && !reaches(before, again, as)) {
+		if err0 != nil || sides[0].res.Code != 0 && (alone.Code == 0 || only == "" && !fewer && !reaches(before, again, as)) {
 			again = nil
 		}
 		if err1 != nil || sides[1].res.Code != 0 && (again == nil || !reaches(again, after, c.Key) || tells(c.Compare(before, again, after))) {
@@ -688,6 +717,16 @@ func (e *evidence) compare(c *effects.Change, files [][2]string, tests map[strin
 		}
 	}
 	return before, after, c.Compare(before, again, after), nil
+}
+
+// earliest is the first by name of the files a test runner starts by itself.
+func earliest(files map[string]bool) string {
+	for _, f := range keys(files) {
+		if effects.Script(f) {
+			return f
+		}
+	}
+	return ""
 }
 
 // together is how long the tests have to take before the last two runs are done

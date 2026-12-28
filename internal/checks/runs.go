@@ -135,6 +135,14 @@ var (
 	takes    = regexp.MustCompile(`^(npx --no-install vitest run --reporter=junit |python3 -m pytest -q --junitxml=)`) // files to run, at the end
 )
 
+// quoted lists files for a shell command.
+func quoted(files []string) (s string) {
+	for _, f := range files {
+		s += " '" + strings.ReplaceAll(f, "'", `'\''`) + "'"
+	}
+	return s
+}
+
 // narrow returns a policy that runs only the edited test files, for when every
 // test is known to pass and what is left to learn is which of the edited ones
 // would not have. It returns nil when others could be affected too.
@@ -147,8 +155,8 @@ func (e *evidence) narrow(r runs, over map[string][]byte) *policy.Policy {
 		if over[f] == nil || !runnable.MatchString(f) {
 			return nil
 		}
-		res.Run += " '" + strings.ReplaceAll(f, "'", `'\''`) + "'"
 	}
+	res.Run += quoted(keys(over))
 	p.Results = &res
 	return &p
 }
