@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/20041540MichaelKelly/seaworthy/internal/effects"
@@ -148,6 +149,7 @@ func sideEffects(e *evidence) model.Check {
 func made(m effects.Move) bool { return strings.HasSuffix(m.Name, ".__init__") }
 
 func answer(m effects.Move) string {
+	name := strings.TrimSuffix(m.Name, ".__init__") // which is how it is called
 	short := func(s string, n int) string {
 		if r := []rune(s); len(r) > n {
 			return string(r[:n-1]) + "…"
@@ -155,6 +157,20 @@ func answer(m effects.Move) string {
 		return s
 	}
 	b, a := m.Before, m.After
+	// In Go and Python, what a method is given starts with the object it belongs to.
+	method := strings.Contains(m.Name, ".") && !made(m) && (strings.HasSuffix(m.File, ".go") || strings.HasSuffix(m.File, ".py"))
+	given := effects.Arguments(m.Given, method, 90)
+	const input = "changes its input to "
+	turned := strings.HasPrefix(b, input) && strings.HasPrefix(a, input)
+	if len(b) > 60 || len(a) > 60 { // say which part of it is not what it was
+		x, y := b, a
+		if turned {
+			x, y = "("+b[len(input):]+")", "("+a[len(input):]+")"
+		}
+		if ds := effects.Differences(x, y); len(ds) > 0 && ds[0].At != "" {
+			return name + "(" + given + ")" + places(ds, turned, method)
+		}
+	}
 	if len(b) > 90 || len(a) > 90 { // show where they part
 		i := 0
 		for i < len(b) && i < len(a) && b[i] == a[i] {
@@ -165,11 +181,54 @@ func answer(m effects.Move) string {
 			b, a = "…"+strings.ToValidUTF8(b[i:], ""), "…"+strings.ToValidUTF8(a[i:], "")
 		}
 	}
-	const input = "changes its input to "
-	if strings.HasPrefix(m.Before, input) && strings.HasPrefix(m.After, input) && strings.HasPrefix(b, input) {
-		return fmt.Sprintf("%s(%s) turned that into %s and now into %s", m.Name, short(m.Given, 90), short(b[len(input):], 90), short(a[len(input):], 90))
+	if turned && strings.HasPrefix(b, input) {
+		return fmt.Sprintf("%s(%s) turned that into %s and now into %s", name, given, short(b[len(input):], 90), short(a[len(input):], 90))
 	}
-	return fmt.Sprintf("%s(%s) gave %s and now gives %s", m.Name, short(m.Given, 90), short(b, 90), short(a, 90))
+	return fmt.Sprintf("%s(%s) %s and now %s", name, given, fell("gave", short(b, 90)), fell("gives", short(a, 90)))
+}
+
+// fell puts "gives throws Error()" as "throws Error()".
+func fell(verb, got string) string {
+	for _, w := range [][2]string{{"throws ", "threw "}, {"raises ", "raised "}, {"panics ", "panicked "}} {
+		if rest, ok := strings.CutPrefix(got, w[0]); ok {
+			if verb == "gave" {
+				return w[1] + rest
+			}
+			return got
+		}
+	}
+	return verb + " " + got
+}
+
+// places tells what differs inside a long answer, or inside what was handed in.
+func places(ds []effects.Difference, turned, method bool) string {
+	var said []string
+	for i, d := range ds {
+		if i == 2 {
+			said = append(said, fmt.Sprintf("%d more", len(ds)-2))
+			break
+		}
+		at := strings.TrimPrefix(d.At, ".")
+		if turned && method {
+			at = strings.Replace(at, "[0].", "self.", 1)
+		}
+		was, is := effects.Brief(d.Was, 60), effects.Brief(d.Is, 60)
+		switch {
+		case was == "":
+			said = append(said, fmt.Sprintf("%s is new, %s", at, is))
+		case is == "":
+			said = append(said, fmt.Sprintf("%s is gone, it was %s", at, was))
+		case was == is: // it is long too, and only its name is left of it
+			said = append(said, at+" is not what it was")
+		default:
+			said = append(said, fmt.Sprintf("%s was %s and is now %s", at, was, is))
+		}
+	}
+	how := " gives something else: "
+	if turned {
+		how = " leaves something else behind: "
+	}
+	return how + strings.Join(said, "; ")
 }
 
 // causes groups what moved by the edit it traces back to: one changed number
@@ -193,6 +252,9 @@ func causes(far []effects.Move) (out []model.Finding) {
 		f := model.Finding{Rule: "side-effect", Level: model.Block, File: ms[0].File,
 			Title: what + " also changes `" + ms[0].Name + "`, which it does not edit",
 			Fix:   "If that is meant, say so in the pull request. If not, it is a side effect."}
+		if made(ms[0]) {
+			f.Title = what + " also changes what a new `" + strings.TrimSuffix(ms[0].Name, ".__init__") + "` holds"
+		}
 		if len(ms) > 1 {
 			f.Title = fmt.Sprintf("%s also changes what %d functions give, and it does not edit them", what, len(ms))
 			f.Fix = strings.Replace(f.Fix, "that is", "they are", 1)
@@ -350,6 +412,9 @@ func (e *evidence) compare(c *effects.Change, files [][2]string, tests map[strin
 		onPath    string              // a folder Python has to load from, to be watched
 		mixed     bool                // its Go packages also hold the other version's tests
 		foreign   bool                // it has tests of the other version, in any language
+		cmd       string
+		loose     bool // its command has been taken to pieces
+		res       gitx.Result
 	}
 	// own leaves a side with only its own tests. The tests of one version need
 	// not compile, or finish, with the code of the other.
@@ -376,7 +441,7 @@ func (e *evidence) compare(c *effects.Change, files [][2]string, tests map[strin
 		}
 		newFrom = append(newFrom, f)
 	}
-	sides := [2]*side{{sha: e.Base, tree: c.Old, n: 0, from: c.Changed}, {sha: e.Head, tree: c.New, n: 1, from: newFrom}}
+	sides := [2]*side{{sha: e.Base, tree: c.Old, n: 0, from: c.Changed, cmd: cmd}, {sha: e.Head, tree: c.New, n: 1, from: newFrom, cmd: cmd}}
 	for _, s := range sides {
 		wt, done, err := e.Repo.Worktree(s.sha)
 		if err != nil {
@@ -449,18 +514,23 @@ func (e *evidence) compare(c *effects.Change, files [][2]string, tests map[strin
 	if sides[0].firstTest == "" && sides[1].firstTest == "" {
 		return nil, nil, nil, errUnreached
 	}
-	prepared := map[*side]bool{}
-	loose, only := false, ""
+	var ready [2]error
+	var wg sync.WaitGroup
+	for i, s := range sides {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if ready[i] = PreparePython(s.wt.Dir, e.Policy); ready[i] == nil {
+				ready[i] = Prepare(s.wt.Dir, e.Modules, e.Policy)
+			}
+		}()
+	}
+	wg.Wait()
+	only := ""
 	var run func(s *side) (*effects.Record, error)
 	run = func(s *side) (*effects.Record, error) {
-		if !prepared[s] {
-			prepared[s] = true
-			if err := PreparePython(s.wt.Dir, e.Policy); err != nil {
-				return nil, err
-			}
-			if err := Prepare(s.wt.Dir, e.Modules, e.Policy); err != nil {
-				return nil, err
-			}
+		if ready[s.n] != nil {
+			return nil, ready[s.n]
 		}
 		env := []string{"CI=true", goFlags()}
 		if s.onPath != "" {
@@ -472,10 +542,11 @@ func (e *evidence) compare(c *effects.Change, files [][2]string, tests map[strin
 		if s.foreign { // what a change mends may be code that never ends, and its new test will find it
 			limit = max(limit/4, time.Minute)
 		}
-		res, err := gitx.Run(s.wt.Dir, limit, append(env, "PATH="+filepath.Join(s.wt.Dir, "node_modules", ".bin")+string(os.PathListSeparator)+os.Getenv("PATH")), "sh", "-c", cmd)
+		res, err := gitx.Run(s.wt.Dir, limit, append(env, "PATH="+filepath.Join(s.wt.Dir, "node_modules", ".bin")+string(os.PathListSeparator)+os.Getenv("PATH")), "sh", "-c", s.cmd)
 		if err != nil {
 			return nil, err
 		}
+		s.res = res
 		if res.TimedOut && s.foreign {
 			if err := own(s, false); err != nil {
 				return nil, err
@@ -504,12 +575,12 @@ func (e *evidence) compare(c *effects.Change, files [][2]string, tests map[strin
 			}
 			return r, err
 		}
-		if err == nil && len(r.Loaded) == 0 && !loose {
+		if err == nil && len(r.Loaded) == 0 && !s.loose {
 			// "lint && test" stops at the lint, which has a lot to say about code being watched.
-			loose = true
+			s.loose = true
 			if b, ok := e.Repo.Show(e.Base, "package.json"); ok {
-				if parts := apartFrom(cmd, b); parts != "" {
-					cmd = parts
+				if parts := apartFrom(s.cmd, b); parts != "" {
+					s.cmd = parts
 					return run(s)
 				}
 			}
@@ -522,9 +593,12 @@ func (e *evidence) compare(c *effects.Change, files [][2]string, tests map[strin
 		}
 		return r, err
 	}
+	start := time.Now()
 	if before, err = run(sides[0]); err != nil {
 		return nil, nil, nil, fmt.Errorf("on the old code: %w", err)
 	}
+	took, alone := time.Since(start), sides[0].res
+	sides[1].cmd, sides[1].loose = sides[0].cmd, sides[0].loose
 	if len(before.Tests) > 0 {
 		list := make([]string, 0, len(before.Tests))
 		for t := range before.Tests {
@@ -574,12 +648,32 @@ func (e *evidence) compare(c *effects.Change, files [][2]string, tests map[strin
 			return nil, nil, nil, err
 		}
 	}
-	again, err := run(sides[0])
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("on the old code: %w", err)
+	var again *effects.Record
+	var err0, err1 error
+	if took > together {
+		wg.Add(1)
+		go func() { defer wg.Done(); again, err0 = run(sides[0]) }()
+		after, err1 = run(sides[1])
+		wg.Wait()
+		// Some tests cannot run beside each other. Where one failed that may have
+		// failed for that, and it would make a difference, what they gave is thrown away.
+		as := func(k string) string { return k }
+		if err0 != nil || sides[0].res.Code != 0 && (alone.Code == 0 || only == "" && !reaches(before, again, as)) {
+			again = nil
+		}
+		if err1 != nil || sides[1].res.Code != 0 && (again == nil || !reaches(again, after, c.Key) || tells(c.Compare(before, again, after))) {
+			after = nil
+		}
 	}
-	if after, err = run(sides[1]); err != nil {
-		return nil, nil, nil, err
+	if again == nil {
+		if again, err = run(sides[0]); err != nil {
+			return nil, nil, nil, fmt.Errorf("on the old code: %w", err)
+		}
+	}
+	if after == nil {
+		if after, err = run(sides[1]); err != nil {
+			return nil, nil, nil, err
+		}
 	}
 	// The extra questions were only asked from the second run on. They go to
 	// code that works things out from its arguments, so once is enough.
@@ -594,6 +688,30 @@ func (e *evidence) compare(c *effects.Change, files [][2]string, tests map[strin
 		}
 	}
 	return before, after, c.Compare(before, again, after), nil
+}
+
+// together is how long the tests have to take before the last two runs are done
+// at the same time.
+var together = 5 * time.Second
+
+// tells says whether there is something to report among what moved.
+func tells(ms []effects.Move) bool {
+	for _, m := range ms {
+		if !m.Edited && m.Before != m.After {
+			return true
+		}
+	}
+	return false
+}
+
+// reaches says whether one run called every function that another did.
+func reaches(was, now *effects.Record, as func(string) string) bool {
+	for k := range was.Calls {
+		if len(now.Calls[as(k)]) == 0 {
+			return false
+		}
+	}
+	return true
 }
 
 var npmTest = regexp.MustCompile(`^(CI=\S+ )?(npm|pnpm|yarn)( run)?( -s| --silent)? (test|t)$`)

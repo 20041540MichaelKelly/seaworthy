@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/20041540MichaelKelly/seaworthy/internal/criteria"
@@ -52,26 +53,67 @@ func (e *evidence) work() (r runs, err error) {
 	if e.Policy.Results == nil {
 		return r, errors.New("no way to read each test's result; set results in " + policy.File)
 	}
-	if r.before, err = e.Shared.onBase(e.Base, func() ([]criteria.Case, error) { return e.on(e.Base, ruledTests(e.Repo, e.Base)) }); err != nil {
-		return r, fmt.Errorf("on the base branch: %w", err)
-	}
-	ruled := ruledTests(e.Repo, e.Head)
-	if r.after, err = e.on(e.Head, ruled); err != nil {
-		return r, err
-	}
-	over := e.originals(&r)
-	r.original = r.after
+	ruled, over := ruledTests(e.Repo, e.Head), e.originals(&r)
 	if len(over) > 0 {
 		for f, b := range ruled {
 			if _, ok := over[f]; !ok {
 				over[f] = b
 			}
 		}
+	}
+	// The three are run at the same time, each in its own checkout. Tests that
+	// cannot run beside each other fail for it, all but one, so a failure that not
+	// all of them had is not believed until that run has been done again alone.
+	var after, original error
+	var others sync.WaitGroup
+	start := func(cs *[]criteria.Case, err *error, sha string, over map[string][]byte) {
+		others.Add(1)
+		go func() { defer others.Done(); *cs, *err = e.on(sha, over) }()
+	}
+	start(&r.after, &after, e.Head, ruled)
+	if len(over) > 0 {
+		start(&r.original, &original, e.Head, over)
+	}
+	r.before, err = e.Shared.onBase(e.Base, func() ([]criteria.Case, error) {
+		old := ruledTests(e.Repo, e.Base)
+		cs, err := e.on(e.Base, old)
+		others.Wait()
+		if err != nil || some(cs, r.after) || len(over) > 0 && some(cs, r.original) {
+			return e.on(e.Base, old)
+		}
+		return cs, nil
+	})
+	others.Wait()
+	if err != nil {
+		return r, fmt.Errorf("on the base branch: %w", err)
+	}
+	if after != nil || some(r.after, r.before) || len(over) > 0 && some(r.after, r.original) {
+		if r.after, err = e.on(e.Head, ruled); err != nil {
+			return r, err
+		}
+	}
+	if len(over) == 0 {
+		r.original = r.after
+	} else if original != nil || some(r.original, r.after) || some(r.original, r.before) {
 		if r.original, err = e.on(e.Head, over); err != nil {
 			return r, fmt.Errorf("with the original tests: %w", err)
 		}
 	}
 	return r, nil
+}
+
+// some says whether something fails in one run that did not fail in the other.
+func some(cs, other []criteria.Case) bool {
+	fails := map[string]bool{}
+	for _, c := range other {
+		fails[c.Name] = fails[c.Name] || c.State == "fail"
+	}
+	for _, c := range cs {
+		if c.State == "fail" && !fails[c.Name] {
+			return true
+		}
+	}
+	return false
 }
 
 // originals finds the tests this change could have altered or cut off from the

@@ -51,7 +51,7 @@ const list = (args) => { const s = show(Array.from(args)); return s === null ? n
 const plain = (args) => { // arguments that can be written down and used again
   try { const s = JSON.stringify(Array.from(args)); return s.length < 2000 && show(JSON.parse(s)) === show(Array.from(args)) ? s : undefined; } catch { return undefined; }
 };
-const cut = (s) => (s.length > TEXT ? s.slice(0, TEXT) + '…' : s);
+const cut = (s) => (s.length > 3 * TEXT ? s.slice(0, 3 * TEXT) + '…' : s);
 
 function note(file, name, given, json, got) {
   if (got === null) return;

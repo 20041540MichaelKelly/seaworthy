@@ -105,7 +105,10 @@ type record struct {
 			Events []struct{ Introduced, Fixed string }
 		}
 	}
-	DatabaseSpecific struct{ Severity string } `json:"database_specific"`
+	DatabaseSpecific struct {
+		Severity string
+		CWEs     []string `json:"cwe_ids"`
+	} `json:"database_specific"`
 }
 
 func (o *OSV) call(method, path string, in, out any) error {
@@ -138,6 +141,9 @@ func (o *OSV) call(method, path string, in, out any) error {
 			last = err
 			continue
 		}
+		if res.StatusCode == http.StatusNotFound {
+			return errNone
+		}
 		if res.StatusCode != http.StatusOK {
 			last = fmt.Errorf("the vulnerability database answered %s", res.Status)
 			if res.StatusCode < 500 && res.StatusCode != http.StatusTooManyRequests {
@@ -149,6 +155,8 @@ func (o *OSV) call(method, path string, in, out any) error {
 	}
 	return last
 }
+
+var errNone = errors.New("the vulnerability database answered 404 Not Found")
 
 const batch, maxPages = 500, 40
 
@@ -233,7 +241,7 @@ func (o *OSV) fetch(ids map[string]bool) error {
 	if o.seen == nil {
 		o.seen = map[string]*record{}
 	}
-	get := func(want []string) error {
+	get := func(want []string, sure bool) error {
 		var wg sync.WaitGroup
 		var mu sync.Mutex
 		var first error
@@ -248,7 +256,7 @@ func (o *OSV) fetch(ids map[string]bool) error {
 				defer wg.Done()
 				sem <- struct{}{}
 				defer func() { <-sem }()
-				if err := o.call("GET", "/v1/vulns/"+url.PathEscape(id), nil, r); err != nil {
+				if err := o.call("GET", "/v1/vulns/"+url.PathEscape(id), nil, r); err != nil && (sure || err != errNone) {
 					mu.Lock()
 					defer mu.Unlock()
 					first = err
@@ -265,23 +273,39 @@ func (o *OSV) fetch(ids map[string]bool) error {
 	for id := range ids {
 		want = append(want, id)
 	}
-	if err := get(want); err != nil {
+	if err := get(want, true); err != nil {
 		return err
 	}
-	// Go's own records carry no rating. Their GitHub twin does.
-	for _, id := range want {
-		if r := o.seen[id]; rating(r) == "unknown" {
-			for _, a := range r.Aliases {
-				if strings.HasPrefix(a, "GHSA-") {
-					twins = append(twins, a)
+	// Go's own records carry no rating. Their GitHub twin does, and the record of
+	// the CVE may, but new ones often have neither yet.
+	for _, kind := range []string{"GHSA-", "CVE-"} {
+		twins = nil
+		for _, id := range want {
+			if o.rated(id) == "unknown" {
+				for _, a := range o.seen[id].Aliases {
+					if strings.HasPrefix(a, kind) {
+						twins = append(twins, a)
+					}
 				}
 			}
 		}
-	}
-	if err := get(twins); err != nil {
-		return err
+		if err := get(twins, false); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+// rated is how serious a record is, by its own word or by that of a record of the same thing.
+func (o *OSV) rated(id string) string {
+	r := o.seen[id]
+	best := rating(r)
+	for _, a := range r.Aliases {
+		if t := o.seen[a]; t != nil && Rank(rating(t)) > Rank(best) {
+			best = rating(t)
+		}
+	}
+	return best
 }
 
 // merge folds records that describe the same problem into one hit.
@@ -307,19 +331,14 @@ func (o *OSV) merge(p Package, ids map[string]bool) []Hit {
 				at = i
 			}
 		}
-		sev := rating(r)
-		for _, a := range r.Aliases {
-			if t := o.seen[a]; t != nil && Rank(rating(t)) > Rank(sev) {
-				sev = rating(t)
-			}
-		}
+		sev := o.rated(id)
 		sum := r.Summary
 		if sum == "" {
 			sum, _, _ = strings.Cut(strings.TrimSpace(r.Details), "\n")
 		}
 		if at < 0 {
 			at = len(out)
-			out = append(out, Hit{Package: p, Summary: sum, Severity: sev, Fixed: fixed(r, p), Malware: strings.HasPrefix(id, "MAL-")})
+			out = append(out, Hit{Package: p, Summary: sum, Severity: sev, Fixed: fixed(r, p)})
 		}
 		h := &out[at]
 		if Rank(sev) > Rank(h.Severity) {
@@ -331,7 +350,9 @@ func (o *OSV) merge(p Package, ids map[string]bool) []Hit {
 		if h.Fixed == "" {
 			h.Fixed = fixed(r, p)
 		}
+		h.Malware = h.Malware || contains(r.DatabaseSpecific.CWEs, "CWE-506") // "embedded malicious code", in GitHub's records
 		for _, n := range names {
+			h.Malware = h.Malware || strings.HasPrefix(n, "MAL-")
 			where[n] = at
 			if !contains(h.Others, n) {
 				h.Others = append(h.Others, n)

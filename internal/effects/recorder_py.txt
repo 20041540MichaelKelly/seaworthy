@@ -235,6 +235,25 @@ def _start():
             looked[0] += w.n
         return tidy(", ".join(parts))
 
+    def theirs(v):
+        """Whether the test runner made this. pytest may well use the code it is testing."""
+        if type(v) is dict and len(v) < 20:
+            return any(theirs(x) for x in list(v.values()) if type(x) is not dict)
+        return str(type(v).__module__).split(".")[0] in ("_pytest", "pytest")
+
+    def told(vs, all):
+        """What a function was given, for people. Of a large object only the name is worth its room."""
+        if len(all) <= TEXT:
+            return all
+        parts = []
+        for v in vs:
+            s = showing([v])
+            if len(s) > 100:
+                i = next((i for i, c in enumerate(s[:80]) if not (c.isalnum() or c in "_.")), 0)
+                s = s[:i + 1] + "…" + {"{": "}", "[": "]", "(": ")"}[s[i]] if s[i] in "{[(" else cut(s, 100) + (s[0] if s[0] in "'\"" else "")
+            parts.append(s)
+        return cut(", ".join(parts))
+
     def literal(v, depth=0):
         """The value as Python source, or None if it is not a simple one."""
         t = type(v)
@@ -287,6 +306,8 @@ def _start():
             return None if (info[0], info[1]) in touched else False  # still worth hearing who calls it
         since = looked[0]
         args = arguments(frame, code)
+        if any(theirs(a) for a in args):
+            return True  # the test runner's own business
         making = info[5] and info[1].endswith(".__init__") and args
         given = showing(args[1:] if making else args)
         t[2] += 2 * (looked[0] - since)  # and about as much again when it comes back
@@ -301,7 +322,7 @@ def _start():
                 again = json.dumps(parts)
                 if len(again) > 2000:
                     again = None
-        pending[frame] = (key, info, args, given, again, making, [] if code.co_flags & (GENERATOR | ASYNC_GENERATOR) else None)
+        pending[frame] = (key, info, args, given, again, making, [] if code.co_flags & (GENERATOR | ASYNC_GENERATOR) else None, told(args[1:] if making else args, given))
         return True
 
     def note(p, got):
@@ -310,14 +331,14 @@ def _start():
         mark = p[0] + "\0" + k + "\0" + o
         if mark not in seen:
             seen.add(mark)
-            line = {"f": p[1][0], "n": p[1][1], "k": k, "a": cut(p[3]), "o": o, "r": cut(got, 3 * TEXT)}
+            line = {"f": p[1][0], "n": p[1][1], "k": k, "a": p[7], "o": o, "r": cut(got, 3 * TEXT)}
             if p[4]:
                 line["j"] = p[4]
             put(line)
 
     def end(frame, value):
         p = pending.pop(frame, None)
-        if p is None or p[6] is not None and frame.f_code in deaf:
+        if p is None or theirs(value) or p[6] is not None and frame.f_code in deaf:
             return
         if p[6] is not None:
             note(p, "yields " + "[" + ", ".join(p[6]) + "]" + ("" if value is None else " and returns " + showing([value])))

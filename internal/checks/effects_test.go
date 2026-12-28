@@ -3,6 +3,8 @@
 package checks
 
 import (
+	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -412,5 +414,32 @@ func TestEffectsDoNotWaitForATestThatNeverEnds(t *testing.T) {
 	})
 	if s := text(x); !strings.Contains(s, "half(10) gave 5 and now gives 10") {
 		t.Errorf("the other tests were not heard:\n%s", s)
+	}
+}
+
+// These tests hold a port for a moment. Beside each other one of them fails, and
+// what it did not get to must not be read as a change.
+func TestEffectsOfTestsThatCannotRunTogether(t *testing.T) {
+	was := together
+	together = 0
+	defer func() { together = was }()
+	base := map[string]string{}
+	for f, s := range shop {
+		base[f] = s
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Skip(err)
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	l.Close()
+	base["src/invoice.test.js"] = strings.Replace(fmt.Sprintf(`import net from 'node:net';
+const s = net.createServer();
+await new Promise((ok, no) => s.once('error', no).listen(%d, '127.0.0.1', ok));
+setTimeout(() => s.close(), 700);
+`, port)+shop["src/invoice.test.js"], "counter(); });", "counter(); await new Promise((r) => setTimeout(r, 700)); });", 1)
+	x := look(t, base, map[string]string{"src/price.js": strings.Replace(shop["src/price.js"], "RATE = 1", "RATE = 2", 1)})
+	if s := text(x); !strings.Contains(s, "Invoice.total") || !strings.Contains(s, "gave 40 and now gives 80") {
+		t.Errorf("%s", s)
 	}
 }
