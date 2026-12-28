@@ -208,7 +208,9 @@ func TestAConflictWithTheBaseComesBeforeTheTests(t *testing.T) {
 	r.write("notes.md", "two\n")
 	r.commit("main moves on")
 	r.branch("main", "fine", "other.md")
+	r.branch("late", "on-late", "more.md")
 	p := r.plan()
+	r.expect(p, "on-late", model.Hold, "late") // the conflict came with what it is built on
 	r.expect(p, "late", model.Fix, "Conflicts with the base branch in notes.md")
 	r.expect(p, "fine", model.Merge, "")
 	if p.PR("late").Check("tests") != nil {
