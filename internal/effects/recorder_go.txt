@@ -25,7 +25,7 @@ const (
 	dir   = @DIR@
 	root  = @ROOT@
 	nodes = 1500
-	text  = 400
+	text  = 1200
 	calls = 4000
 	kept  = 400
 )

@@ -149,6 +149,7 @@ func sideEffects(e *evidence) model.Check {
 func made(m effects.Move) bool { return strings.HasSuffix(m.Name, ".__init__") }
 
 func answer(m effects.Move) string {
+	name := strings.TrimSuffix(m.Name, ".__init__") // which is how it is called
 	short := func(s string, n int) string {
 		if r := []rune(s); len(r) > n {
 			return string(r[:n-1]) + "…"
@@ -156,6 +157,20 @@ func answer(m effects.Move) string {
 		return s
 	}
 	b, a := m.Before, m.After
+	// In Go and Python, what a method is given starts with the object it belongs to.
+	method := strings.Contains(m.Name, ".") && !made(m) && (strings.HasSuffix(m.File, ".go") || strings.HasSuffix(m.File, ".py"))
+	given := effects.Arguments(m.Given, method, 90)
+	const input = "changes its input to "
+	turned := strings.HasPrefix(b, input) && strings.HasPrefix(a, input)
+	if len(b) > 60 || len(a) > 60 { // say which part of it is not what it was
+		x, y := b, a
+		if turned {
+			x, y = "("+b[len(input):]+")", "("+a[len(input):]+")"
+		}
+		if ds := effects.Differences(x, y); len(ds) > 0 && ds[0].At != "" {
+			return name + "(" + given + ")" + places(ds, turned, method)
+		}
+	}
 	if len(b) > 90 || len(a) > 90 { // show where they part
 		i := 0
 		for i < len(b) && i < len(a) && b[i] == a[i] {
@@ -166,11 +181,54 @@ func answer(m effects.Move) string {
 			b, a = "…"+strings.ToValidUTF8(b[i:], ""), "…"+strings.ToValidUTF8(a[i:], "")
 		}
 	}
-	const input = "changes its input to "
-	if strings.HasPrefix(m.Before, input) && strings.HasPrefix(m.After, input) && strings.HasPrefix(b, input) {
-		return fmt.Sprintf("%s(%s) turned that into %s and now into %s", m.Name, short(m.Given, 90), short(b[len(input):], 90), short(a[len(input):], 90))
+	if turned && strings.HasPrefix(b, input) {
+		return fmt.Sprintf("%s(%s) turned that into %s and now into %s", name, given, short(b[len(input):], 90), short(a[len(input):], 90))
 	}
-	return fmt.Sprintf("%s(%s) gave %s and now gives %s", m.Name, short(m.Given, 90), short(b, 90), short(a, 90))
+	return fmt.Sprintf("%s(%s) %s and now %s", name, given, fell("gave", short(b, 90)), fell("gives", short(a, 90)))
+}
+
+// fell puts "gives throws Error()" as "throws Error()".
+func fell(verb, got string) string {
+	for _, w := range [][2]string{{"throws ", "threw "}, {"raises ", "raised "}, {"panics ", "panicked "}} {
+		if rest, ok := strings.CutPrefix(got, w[0]); ok {
+			if verb == "gave" {
+				return w[1] + rest
+			}
+			return got
+		}
+	}
+	return verb + " " + got
+}
+
+// places tells what differs inside a long answer, or inside what was handed in.
+func places(ds []effects.Difference, turned, method bool) string {
+	var said []string
+	for i, d := range ds {
+		if i == 2 {
+			said = append(said, fmt.Sprintf("%d more", len(ds)-2))
+			break
+		}
+		at := strings.TrimPrefix(d.At, ".")
+		if turned && method {
+			at = strings.Replace(at, "[0].", "self.", 1)
+		}
+		was, is := effects.Brief(d.Was, 60), effects.Brief(d.Is, 60)
+		switch {
+		case was == "":
+			said = append(said, fmt.Sprintf("%s is new, %s", at, is))
+		case is == "":
+			said = append(said, fmt.Sprintf("%s is gone, it was %s", at, was))
+		case was == is: // it is long too, and only its name is left of it
+			said = append(said, at+" is not what it was")
+		default:
+			said = append(said, fmt.Sprintf("%s was %s and is now %s", at, was, is))
+		}
+	}
+	how := " gives something else: "
+	if turned {
+		how = " leaves something else behind: "
+	}
+	return how + strings.Join(said, "; ")
 }
 
 // causes groups what moved by the edit it traces back to: one changed number
@@ -194,6 +252,9 @@ func causes(far []effects.Move) (out []model.Finding) {
 		f := model.Finding{Rule: "side-effect", Level: model.Block, File: ms[0].File,
 			Title: what + " also changes `" + ms[0].Name + "`, which it does not edit",
 			Fix:   "If that is meant, say so in the pull request. If not, it is a side effect."}
+		if made(ms[0]) {
+			f.Title = what + " also changes what a new `" + strings.TrimSuffix(ms[0].Name, ".__init__") + "` holds"
+		}
 		if len(ms) > 1 {
 			f.Title = fmt.Sprintf("%s also changes what %d functions give, and it does not edit them", what, len(ms))
 			f.Fix = strings.Replace(f.Fix, "that is", "they are", 1)
