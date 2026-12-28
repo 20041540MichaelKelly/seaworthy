@@ -50,7 +50,7 @@ func (k *look) slips() {
 			t := code[l.N-1]
 			for _, s := range slips {
 				m := s.re.FindStringSubmatch(t)
-				if m == nil || s.rule == "bare-commas" && !regexp.MustCompile(`(?i)csv|rows|header|column|export`).MatchString(t) || s.unless != nil && s.unless.MatchString(t) || g.explained(l.N) || s.rule == "empty-is-true" && m[1] != m[2] {
+				if m == nil || s.rule == "bare-commas" && !regexp.MustCompile(`(?i)csv|rows|header|column|export`).MatchString(t) || s.unless != nil && s.unless.MatchString(t) || g.explained(l.N) || s.rule == "empty-is-true" && (m[1] != m[2] || regexp.MustCompile(`\b`+regexp.QuoteMeta(m[1])+`\s*=\s*[^;\n]*\.(match|exec)\(`).MatchString(g.code)) {
 					continue
 				}
 				k.also(s.rule, c.Path, l.N, s.title, clip(t, 90), s.why, s.fix)

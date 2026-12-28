@@ -75,7 +75,7 @@ func (k *look) secrets() {
 			if what == "" {
 				if m := signed.FindStringSubmatch(l.Text); m != nil && !public(m[1]) {
 					what, shown = "a signed token", m[0]
-				} else if m := envLine.FindStringSubmatch(l.Text); m != nil && envFile.MatchString(c.Path) && muddle(m[2]) > 3 && strings.ContainsAny(m[2], "0123456789") {
+				} else if m := envLine.FindStringSubmatch(l.Text); m != nil && envFile.MatchString(c.Path) && !regexp.MustCompile(`^(NEXT_PUBLIC|PUBLIC|VITE|REACT_APP|EXPO_PUBLIC|NUXT_PUBLIC|GATSBY)_`).MatchString(m[1]) && muddle(m[2]) > 3 && strings.ContainsAny(m[2], "0123456789") {
 					what, shown = "the value of "+m[1], m[2]
 				}
 			}
@@ -168,7 +168,7 @@ var risky = []struct {
 		"It is the same for everyone, and it is in the code for all to read.", "Check it against what is stored for that person."},
 	{"plain-password", "Compares a password as it was typed", regexp.MustCompile(`\.password\s*[!=]==?\s*\w|[\w)]\s*[!=]==?\s*\w+\.password\b`), regexp.MustCompile(`(?i)confirm|repeat|===?\s*(''|""|null|undefined)|old|new|typeof|form\w*\.|values|\bvalue\b|watch\(`),
 		"That only works if passwords are stored as they are, so whoever sees the table has them all.", "Store a hash, from bcrypt, scrypt or argon2, and compare with its own function."},
-	{"known-secret", "Falls back to a secret that everyone can read here", regexp.MustCompile(`(?i)\w*(?:secret|private_?key|jwt_?key|signing_?key|encryption_?key|password)\w*['"]?\]?\s*\)?\s*(?:\|\||\?\?)\s*['"][^'"\s]{3,}['"]|(?:getenv|environ\.get)\(\s*['"]\w*(?:SECRET|PRIVATE_KEY|JWT|PASSWORD)\w*['"]\s*,\s*['"][^'"\s]{3,}['"]`), nil,
+	{"known-secret", "Falls back to a secret that everyone can read here", regexp.MustCompile(`(?i)\w*(?:secret|private_?key|jwt_?key|signing_?key|encryption_?key|password)\w*['"]?\]?\s*\)?\s*(?:\|\||\?\?)\s*['"][^'"\s]{3,}['"]|(?:getenv|environ\.get)\(\s*['"]\w*(?:SECRET|PRIVATE_KEY|JWT|PASSWORD)\w*['"]\s*,\s*['"][^'"\s]{3,}['"]`), regexp.MustCompile(`(?:\|\||\?\?|,)\s*['"][A-Z][A-Z0-9_]+['"]`),
 		"If the setting is ever missing, nobody notices, and anyone can sign what they like.", "Stop with an error when it is missing."},
 	{"open-cookie", "Lets any script on the page read the sign-in cookie", regexp.MustCompile(`\bres(?:ponse)?\.cookie\(\s*['"]\w*(?i:token|session|auth|jwt)\w*['"]|\bdocument\.cookie\s*=\s*['"` + "`" + `]\w*(?i:token|session|auth|jwt)\w*=`), regexp.MustCompile(`(?i)httpOnly|\{\s*$|options|opts|config`),
 		"One script that should not be there is enough to take over the account.", "Set httpOnly, secure and sameSite."},

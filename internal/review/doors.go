@@ -279,7 +279,7 @@ func norm(all []door, write bool, not door) (yes, kin int, how map[string]int) {
 }
 
 // usual says whether asking is what an app does.
-func usual(yes, kin int) bool { return yes >= 3 && yes*10 >= kin*6 }
+func usual(yes, kin int) bool { return yes >= 3 && yes*4 >= kin*3 }
 
 // doors compares each door this change opens with the others of the same app.
 func (k *look) doors() {
