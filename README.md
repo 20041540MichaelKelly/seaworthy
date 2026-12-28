@@ -269,7 +269,7 @@ What it cannot do: tell whether a test truly captures the meaning of a sentence.
 
 ## What you get
 
-- **A merge order.** It picks the largest set in which no two break each other, first opened first, and tells the others exactly who they are waiting for. Two conflicting pull requests no longer block each other for ever.
+- **A merge order.** It picks the largest set in which no two break each other, first opened first, and tells the others exactly who they are waiting for. Two conflicting pull requests no longer block each other for ever. One that git cannot merge into today's base branch is told so at once, and its tests wait until that is settled.
 - **Proof of that order.** It performs the merges one after another in a scratch clone and runs your tests after each. That also catches three pull requests that only break together, which no pairwise check can see.
 - **One policy.** One file sets how strict each check is. It is read from the base branch, so a pull request cannot loosen its own rules. A company policy can set a floor that repositories may tighten but not lower.
 - **Exceptions that end.** Every waiver names who agreed it, why, and the day it stops working.

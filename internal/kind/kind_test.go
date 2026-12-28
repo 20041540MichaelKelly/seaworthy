@@ -24,6 +24,8 @@ func TestFile(t *testing.T) {
 		{".github/workflows/ci.yml", "", Deploy},
 		{"web/package.json", "{}", Packages},
 		{"src/lib/pricing.ts", "export const a = 1;", Shared},
+		{"tools/.dependency-cruiser.cjs", "module.exports = { ui: ['svelte'] }", Shared},
+		{"vite.config.ts", "import { svelte } from '@sveltejs/vite-plugin-svelte'; const x = ['svelte'];", Shared},
 		{"README.md", "", Prose},
 	} {
 		if got := File(c[0], c[1], false); got != c[2] {

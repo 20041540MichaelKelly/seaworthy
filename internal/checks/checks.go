@@ -44,6 +44,8 @@ type Context struct {
 
 	Evidence string // where to keep the evidence of a trial, if anywhere
 
+	Clash []string // files that conflict with today's base branch, when that has been asked
+
 	Memo *memo.Store  // results from earlier runs; nil means there are none
 	Step func(string) // told which check is about to run
 }
@@ -133,6 +135,12 @@ func Again(c Context) (out []model.Check, again bool) {
 		name string
 		do   func(*evidence) model.Check
 	}{{"security", security}, {"tests", tests}, {"effects", sideEffects}, {"trial", trial}, {"tickets", tickets}, {"cluster", cluster}} {
+		if x.name == "tests" && len(c.Clash) > 0 {
+			// It cannot be merged as it stands, and settling the conflict changes
+			// the code, so whatever its tests say now would have to be asked again.
+			out = append(out, stuck(c))
+			break
+		}
 		if x.name == "tests" && e.unsafe == "" { // everything before this was asked afresh
 			key, fixed = c.key(), len(out)
 			if old, ok := c.recall(key); ok {
@@ -175,6 +183,28 @@ func Again(c Context) (out []model.Check, again bool) {
 		}
 	}
 	return out, again
+}
+
+// stuck is the answer for a pull request that git cannot merge.
+func stuck(c Context) model.Check {
+	r := model.Check{Name: "together", Mode: c.Policy.Mode("together"), Summary: "conflicts with the base branch in " + plural(len(c.Clash), "file") + ", so its tests were not run"}
+	f := model.Finding{Check: "together", Rule: "conflict", Level: model.Block, File: c.Clash[0],
+		Title: "Conflicts with the base branch in " + firstOf(c.Clash, 3),
+		Fix:   "Bring the base branch into it and settle the conflict. The rest is checked after that."}
+	r.Findings = []model.Finding{f}
+	r.Decide()
+	return r
+}
+
+// firstOf names the first few and counts the rest.
+func firstOf(xs []string, n int) string {
+	if len(xs) == 1 {
+		return xs[0]
+	}
+	if len(xs) > n+1 {
+		return strings.Join(xs[:n], ", ") + fmt.Sprintf(" and %d more files", len(xs)-n)
+	}
+	return strings.Join(xs[:len(xs)-1], ", ") + " and " + xs[len(xs)-1]
 }
 
 // settleOnce removes a general complaint when another check already explains

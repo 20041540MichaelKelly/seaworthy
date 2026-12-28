@@ -200,6 +200,25 @@ func TestMergeConflictInGitIsHeld(t *testing.T) {
 	r.expect(p, "b", model.Hold, "git cannot merge it")
 }
 
+func TestAConflictWithTheBaseComesBeforeTheTests(t *testing.T) {
+	r := newRepo(t, basic)
+	r.write("notes.md", "one\n")
+	r.commit("notes")
+	r.branch("main", "late", "notes.md")
+	r.write("notes.md", "two\n")
+	r.commit("main moves on")
+	r.branch("main", "fine", "other.md")
+	p := r.plan()
+	r.expect(p, "late", model.Fix, "Conflicts with the base branch in notes.md")
+	r.expect(p, "fine", model.Merge, "")
+	if p.PR("late").Check("tests") != nil {
+		t.Error("its tests were run, though settling the conflict changes the code")
+	}
+	if p.PR("fine").Check("tests") == nil {
+		t.Error("the other one was not tested")
+	}
+}
+
 func TestNothingIsClaimedWhenAToolIsMissing(t *testing.T) {
 	r := newRepo(t, basic)
 	r.branch("main", "a", "a.txt")

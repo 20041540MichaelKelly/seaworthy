@@ -20,9 +20,19 @@ runs:
   steps:
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with: { go-version: "1.24", cache: false }
+    - name: Pick the Node the project asks for
+      id: node
+      if: inputs.command == 'check' || inputs.command == 'plan'
+      shell: bash
+      # The tools need 22, so a project that asks for an older one is still given that.
+      run: |
+        v="$(cat .nvmrc 2> /dev/null || cat .node-version 2> /dev/null || jq -r '.engines.node // ""' package.json 2> /dev/null || true)"
+        v="$(printf '%s' "$v" | head -n 1 | grep -oE '[0-9]+(\.[0-9]+){0,2}' | head -n 1 || true)"
+        [ "${v%%.*}" -ge 22 ] 2> /dev/null || v=22
+        echo "version=$v" >> "$GITHUB_OUTPUT"
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       if: inputs.command == 'check' || inputs.command == 'plan'
-      with: { node-version: 22, package-manager-cache: false }
+      with: { node-version: "${{ steps.node.outputs.version }}", package-manager-cache: false }
     - name: Build Seaworthy
       shell: bash
       run: cd "$GITHUB_ACTION_PATH" && go build -trimpath -o "$RUNNER_TEMP/seaworthy-bin" ./cmd/seaworthy

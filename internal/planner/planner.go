@@ -53,7 +53,8 @@ type Session struct {
 	Notes   []string
 	modules string
 	shared  checks.Shared
-	ruled   criteria.Book // every ruling on the base branch or in a pull request
+	ruled   criteria.Book       // every ruling on the base branch or in a pull request
+	clash   map[string][]string // by pull request: files that conflict with the base branch
 }
 
 // Open prepares a scratch clone and reads the policy from the base branch.
@@ -191,7 +192,7 @@ func (s *Session) check(p *model.PR, m *memo.Store) error {
 	about, book := s.asks(p, mb)
 	p.Checks, p.Again = checks.Again(checks.Context{Repo: repo, Base: mb, Head: p.Head, Policy: s.Policy, QA: s.QA[p.Name], Now: s.Now,
 		About: about, Tickets: book, Modules: s.modules, Known: s.Known, Shared: &s.shared, Evidence: s.evidence(p.Name),
-		Memo: m, Step: func(c string) {
+		Clash: s.clash[p.Name], Memo: m, Step: func(c string) {
 			if s.Step != nil {
 				s.Step(p.Name, c)
 			}
@@ -271,6 +272,15 @@ func (s *Session) Plan() (*model.Plan, error) {
 	}
 	sort.SliceStable(prs, func(i, j int) bool { return prs[i].Opened.Before(prs[j].Opened) })
 	plan := &model.Plan{Schema: 2, Repo: s.Name, Base: s.Base, BaseSHA: s.BaseSHA, At: s.Now.UTC(), Policy: s.Policy.Hash(), Notes: s.Notes, Verify: s.Policy.Verify}
+
+	if s.Policy.Mode("together") == "block" {
+		s.clash = map[string][]string{}
+		for i := range prs {
+			if fs := s.Repo.Clash(s.BaseSHA, prs[i].Head); len(fs) > 0 {
+				s.clash[prs[i].Name] = fs
+			}
+		}
+	}
 
 	var wg sync.WaitGroup
 	var mu sync.Mutex

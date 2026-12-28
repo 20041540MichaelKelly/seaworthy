@@ -38,6 +38,7 @@ var (
 	jsx      = regexp.MustCompile(`\.[jt]sx$`)
 	code     = regexp.MustCompile(`(?i)\.([cm]?[jt]sx?|py|go|rb|java|kt|cs|php|rs|scala|ex|exs)$`)
 	js       = regexp.MustCompile(`\.[cm]?[jt]sx?$`)
+	settings = regexp.MustCompile(`(^|/)(\.[^/]+|[^/]+\.config)\.[cm]?[jt]s$`) // names frameworks and files, and shows none of them
 
 	serving = regexp.MustCompile(`['"](express|fastify|koa|hono|@hono/[^'"]+|@nestjs/[^'"]+|@hapi/hapi|@trpc/server[^'"]*|apollo-server[^'"]*|@apollo/server[^'"]*|node:https?|https?|next/server|@prisma/client|knex|typeorm|sequelize|mongoose|mongodb|pg|mysql2?|redis|ioredis|bullmq|kafkajs|@aws-sdk/[^'"]+)['"]|^\s*['"]use server['"]`)
 	showing = regexp.MustCompile(`['"](react|react-dom[^'"]*|vue|svelte[^'"]*|preact[^'"]*|solid-js[^'"]*|@angular/[^'"]+|next/(link|image|navigation|router)|react-native)['"]|\b(document|window)\.[a-zA-Z]|customElements\.define`)
@@ -66,6 +67,8 @@ func File(p, text string, test bool) string {
 		return Shared
 	case !js.MatchString(p): // Go, Python, Java and the like: no screens of their own here
 		return Server
+	case settings.MatchString(p):
+		return Shared
 	case serving.MatchString(text):
 		return Server
 	case showing.MatchString(text) || jsx.MatchString(p):
