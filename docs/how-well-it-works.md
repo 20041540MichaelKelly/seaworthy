@@ -37,13 +37,17 @@ The bugs were of a kind that no line gives away: a limit that nobody had thought
 
 The finished version was run on them once more: still 0 found and 1 near.
 
-**Judging in full** runs the tests on the old and the new code, and breaks the code on purpose. On a busy machine with two cores that took 6 to 25 minutes for each change. On five changes that had brought in a bug, it found none of the bugs and pointed near two. What it did do was say too much, so that is what was worked on. Before and now, on the same changes:
+**Judging in full** runs the tests on the old and the new code, and breaks the code on purpose. On a busy machine with two cores that took 5 to 25 minutes for each change. On five changes that had brought in a bug, it found none of the bugs and pointed near two. What it did do was say too much, so that is what was worked on. Before and now, on three of those five and on two ordinary changes:
 
 | What was wrong with the change | Must fix, before | now | To look at, before | now | Found? |
 |---|---|---|---|---|---|
 | Took posts from anyone, signed in or not | 14 | 6 | 6 | 5 | missed |
 | A template that does not compile | 18 | 6 | 4 | 4 | near |
+| A button named after the wrong week | 1 | 0 | 9 | 3 | missed |
 | None known: an ordinary change | 0 | 0 | 5 | 4 | - |
+| None known: an ordinary change | 0 | 0 | 2 | 2 | - |
+
+That is half as much to read: 59 things before, 30 now. The third change was stopped for a reason that was not true, because its tests are for a browser and the test command never runs those. It is no longer stopped.
 
 ## Projects made with AI tools
 
