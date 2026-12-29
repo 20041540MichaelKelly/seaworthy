@@ -298,3 +298,57 @@ func TestAPersonFarAwayIsAskedInTheChat(t *testing.T) {
 		t.Error("held it up twice")
 	}
 }
+
+// What takes seconds comes first, and is said once.
+func TestTheQuickLookGoesFirst(t *testing.T) {
+	p := newProject(t, "seaworthy.json")
+	p.hook("start", nil)
+	p.write("find.js", "exports.find = (db, id) => db.query(`select * from users where id = ${id}`);\n")
+	p.git("add", "-A")
+	p.git("checkout", "-q", "-b", "mine")
+	p.git("commit", "-q", "-m", "find")
+	code, _, say := p.hook("watch", nil)
+	if code != 2 || !strings.Contains(say, "review: Builds a database query out of text") || !strings.Contains(say, "(find.js:1)") || !strings.Contains(say, "give the reason in a comment on that line") || !strings.Contains(say, "tests have not been run yet") {
+		t.Errorf("code %d: %s", code, say)
+	}
+	if n := p.checks(); n != 0 {
+		t.Errorf("its tests were run %d times on code that is about to change", n)
+	}
+	// Claude has been told. If it leaves that as it is, the rest goes on, and a person hears of it.
+	p.commit("x = 2\n")
+	if code, _, say = p.hook("watch", nil); code != 0 || p.checks() != 1 {
+		t.Errorf("the second time: code %d, %d runs: %s", code, p.checks(), say)
+	}
+	if _, say, _ = p.hook("prompt", map[string]any{"prompt": "thanks"}); !strings.Contains(say, "For the person to look at") || !strings.Contains(say, "Builds a database query out of text") {
+		t.Errorf("a person does not hear of it: %s", say)
+	}
+	// The same thing somewhere else is new.
+	p.write("more.js", "exports.more = (db, id) => db.query(`select * from users where id = ${id}`);\n")
+	p.git("add", "-A")
+	p.git("commit", "-q", "-m", "more")
+	if code, _, say = p.hook("watch", nil); code != 2 || !strings.Contains(say, "(more.js:1)") || strings.Contains(strings.Split(say, "For the person")[0], "find.js") {
+		t.Errorf("another one: code %d: %s", code, say)
+	}
+}
+
+func TestQuickRunsNothing(t *testing.T) {
+	p := newProject(t, "seaworthy.json")
+	p.git("checkout", "-q", "-b", "mine")
+	p.write("key.js", "exports.key = 'AK"+"IAQWERTYUIOPASDFGH';\n")
+	p.git("add", "-A")
+	p.git("commit", "-q", "-m", "key")
+	t.Setenv("GITHUB_ACTIONS", "true")
+	read, write, _ := os.Pipe()
+	was := os.Stdout
+	os.Stdout = write
+	code, err := check([]string{"--repo", p.dir, "--quick"})
+	os.Stdout = was
+	write.Close()
+	b, _ := io.ReadAll(read)
+	if err != nil || code != 1 || p.checks() != 0 {
+		t.Errorf("code %d, %d runs, %v: %s", code, p.checks(), err, b)
+	}
+	if say := string(b); !strings.Contains(say, "::error file=key.js,line=1,title=Seaworthy%3A Holds an AWS key") || !strings.Contains(say, "This was the quick look") {
+		t.Errorf("%s", say)
+	}
+}
