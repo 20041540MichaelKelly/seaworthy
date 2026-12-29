@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What was stopped</title>
+<style>
+@font-face{font-family:B612;src:{{.F4}} format("woff2");font-weight:400}
+@font-face{font-family:B612;src:{{.F7}} format("woff2");font-weight:700}
+/* Colours from a printed sea chart, as on the board: land is buff, shallows are blue, deep water is white. */
+:root{--deep:#fdfefe;--shoal:#cfe5ef;--land:#f3e2ae;--ink:#14303f;--soft:#4c6572;--line:#9fbac7;--go:#176b45;--wait:#7a5200;--stop:#a62a17}
+*{box-sizing:border-box}
+body{margin:0;background:var(--deep);color:var(--ink);font:18px/1.5 B612,Verdana,sans-serif}
+main{max-width:1040px;margin:0 auto;padding:44px 32px 72px}
+section+section{border-top:2px solid var(--ink);margin-top:64px;padding-top:44px}
+.repo{color:var(--soft);font-size:.89rem;margin:0 0 18px}
+h1{font-size:clamp(1.9rem,4.8vw,3.1rem);line-height:1.14;letter-spacing:-.02em;margin:0 0 12px;max-width:17em;text-wrap:balance}
+h2{font-size:1.22rem;margin:52px 0 4px}
+p{margin:0;max-width:62ch}
+.sub{font-size:1.12rem}
+.sea{display:grid;grid-template-columns:repeat(3,1fr);margin:34px 0 0;border:2px solid var(--ink)}
+.sea div{padding:20px 22px 22px;min-height:168px;display:flex;flex-direction:column;justify-content:space-between;gap:18px}
+.sea div+div{border-left:2px solid var(--ink)}
+.quay{background:var(--land)}.mouth{background:var(--shoal)}.open{background:var(--deep)}
+.sea b{font-size:2.5rem;line-height:1;display:block;font-variant-numeric:tabular-nums}
+.boats{display:flex;flex-wrap:wrap;gap:8px 9px}
+.boats svg{width:29px;height:29px;display:block}
+.quay svg{fill:var(--stop)}.mouth svg{fill:var(--wait)}.open svg{fill:var(--go)}
+ol,ul{list-style:none;margin:0;padding:0}
+.big li{border-bottom:1px solid var(--line);padding:19px 0 18px;break-inside:avoid}
+.big p{font-size:1.2rem;line-height:1.42}
+.big small,.small small{display:block;color:var(--soft);font-size:.86rem;margin-top:5px}
+.small li{padding:11px 0;border-bottom:1px solid var(--line)}
+.foot{color:var(--soft);font-size:.89rem;margin-top:48px}
+.foot p+p{margin-top:8px}
+@media(max-width:640px){body{font-size:17px}main{padding:28px 18px 52px}.sea{grid-template-columns:1fr}.sea div{min-height:0}.sea div+div{border-left:0;border-top:2px solid var(--ink)}.big p{font-size:1.1rem}}
+@media print{body{font-size:12pt}main{padding:0}.sea,.sea div{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="boat" viewBox="0 0 32 32"><path d="M15 2v18H4.5C6 13 10 6.5 15 2zM18 7c4 3.5 7 8.5 8 13h-8zM2 23h28c-1.3 4-4.5 7-9 7H11c-4.5 0-7.7-3-9-7z"/></symbol></svg>
+<main>
+{{range .Plans}}{{$p := .}}
+<section>
+<p class="repo">{{.Repo}}, {{when .At}}</p>
+<h1>{{.Head}}</h1>
+{{with .Sub}}<p class="sub">{{.}}{{with $p.Took}} All of it was checked in {{.}}, and nobody had to read the code.{{end}}</p>{{end}}
+{{if .Marks}}<div class="sea" role="img" aria-label="{{len .Stopped}} sent back, {{len .Held}} waiting, {{len .Out}} safe to go">
+<div class="quay"><span class="boats">{{range .Stopped}}<svg><use href="#boat"/></svg>{{end}}</span><span><b>{{len .Stopped}}</b> sent back</span></div>
+<div class="mouth"><span class="boats">{{range .Held}}<svg><use href="#boat"/></svg>{{end}}</span><span><b>{{len .Held}}</b> waiting</span></div>
+<div class="open"><span class="boats">{{range .Out}}<svg><use href="#boat"/></svg>{{end}}</span><span><b>{{len .Out}}</b> safe to go</span></div>
+</div>{{end}}
+{{if .Stopped}}<h2>What would have gone out</h2>
+<ol class="big">{{range .Stopped}}<li><p>{{.Text}}</p><small>In the change “{{.Title}}”{{if .More}}, and {{.More}} more in it{{end}}</small></li>{{end}}</ol>{{end}}
+{{if .Held}}<h2>Fine alone, but not together</h2>
+<ol class="big">{{range .Held}}<li><p>{{.Text}}</p><small>In the change “{{.Title}}”</small></li>{{end}}</ol>{{end}}
+{{if .Out}}<h2>Safe to go</h2>
+<ul class="small">{{range .Out}}<li>{{.Title}}{{with .Text}}<small>Worth knowing: {{.}}</small>{{end}}</li>{{end}}</ul>{{end}}
+<div class="foot"><p>How it knows: each change is run next to the version before it. Its tests are tried on code that is broken on purpose. Whatever was promised or decided earlier is checked again.</p>
+<p>What it cannot promise: a mistake that no test, no ticket and no earlier decision speaks of can still get through.</p></div>
+</section>
+{{end}}
+</main></body></html>

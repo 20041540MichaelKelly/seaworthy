@@ -4,6 +4,7 @@ package render
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/20041540MichaelKelly/seaworthy/internal/model"
@@ -90,6 +91,7 @@ func Comment(p *model.Plan, name string) string {
 			o.WriteString("## ❔ Not proven\n\nSomething could not be settled either way, and that does not count as a pass.\n\n")
 		} else {
 			fmt.Fprintf(&o, "## ❌ Needs a fix\n\n")
+			o.WriteString(plainly(pr))
 			if pr.Ready() {
 				fmt.Fprintf(&o, "%s\n\n", md(s.Reason))
 			}
@@ -190,10 +192,29 @@ func checksMD(o *strings.Builder, pr *model.PR) {
 	}
 }
 
+// plainly says what would have happened, for whoever reads along and does not
+// read code. Only for what has to be fixed: three of them at most.
+func plainly(pr *model.PR) string {
+	var out []string
+	for _, f := range pr.Problems(model.Block) {
+		if s := md(Plain(f)); !slices.Contains(out, s) && len(out) < 3 {
+			out = append(out, s)
+		}
+	}
+	switch len(out) {
+	case 0:
+		return ""
+	case 1:
+		return "**In plain words:** " + out[0] + "\n\n"
+	}
+	return "**In plain words**\n\n- " + strings.Join(out, "\n- ") + "\n\n"
+}
+
 // One is a single check as Markdown, for the job summary.
 func One(pr *model.PR) string {
 	var o strings.Builder
 	fmt.Fprintf(&o, "## %s %s\n\n", icon[pr.Verdict], Verdict(pr))
+	o.WriteString(plainly(pr))
 	checksMD(&o, pr)
 	return o.String()
 }

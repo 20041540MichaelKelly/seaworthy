@@ -361,6 +361,16 @@ At a company, copy this repository into your organisation and pass `--from YOUR-
 
 For one page across many repositories, collect their `plan.json` files and run `seaworthy board */plan.json`.
 
+### For people who do not read code
+
+`plan` also writes `summary.html`: one page that says how many changes were stopped, and what each would have meant if it had gone out. For the [demo](#try-it) it starts like this:
+
+> **9 of 17 changes were stopped before going out.**
+>
+> This would no longer be true: “Children's shows never carry betting ads”. It also rewrote the test that would have caught it, so every test was green.
+
+It names changes and never people. The sentences are written beforehand for each kind of problem, and what a ticket or a ruling said is quoted, so no AI is involved and nothing is guessed. A pull request that needs a fix gets the same sentence at the top of its comment. For many repositories, run `seaworthy board --plain */plan.json`.
+
 > **Status:** the plugin has been run in real Claude Code sessions with a stand-in for the model, which shows that everything fires, is delivered and stops when it should. How well Claude judges what is worth asking has not been measured there. The action is run on GitHub for each pull request to this repository, on a small project. The workflows that `init` writes have judged two live pull requests, [one ready](https://github.com/20041540MichaelKelly/seaworthy/pull/12) and [one stopped](https://github.com/20041540MichaelKelly/seaworthy/pull/13). There the plan was started by a label, because the demo was not on the default branch, so its own triggers are still untried. The vulnerability lookup is run against the real OSV database for each pull request to this repository. The daily scan has not run live, and the Jira reader has been tested against a stand-in server, not the real one. Try it on one quiet repository first, without requiring the status.
 
 ## Policy
