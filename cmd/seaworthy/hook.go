@@ -443,7 +443,7 @@ func (t *tally) report(pr *model.PR, starts bool) (string, bool) {
 	t.Nudged = t.Nudged || nudge
 	o.WriteString("\nFix this now and commit it to the same branch, which is then checked by itself. Change the code, never the check: do not skip, delete or loosen a test, a ruling or a case.")
 	if review {
-		o.WriteString(" The points under review come from reading the code around the change, so one may be meant. Then leave the code, and give the reason in a comment on that line.")
+		o.WriteString(" The points under review come from the shape of the code, so look at each before you act on it: one may be meant, or wrong. Leave that one as it is. Where a reader would ask the same, say why in a comment on that line.")
 	}
 	if pr.Quick {
 		o.WriteString(" Its tests have not been run yet: that follows once this is settled.")

@@ -514,6 +514,22 @@ var (
 	amount = regexp.MustCompile("^Changing `\\s*(?:export\\s+)?(?:const|final|static)?\\s*[A-Z][A-Z0-9_]*\\s*(?::\\s*\\w+\\s*)?=\\s*-?[\\d_.*\\s]+;?`")
 )
 
+// howMuch says whether a breakage only changed how big some limit is.
+func howMuch(detail string) bool {
+	if amount.MatchString(detail) {
+		return true
+	}
+	m := regexp.MustCompile("(?s)^Changing `(.*)` to `(.*)` breaks no test").FindStringSubmatch(detail)
+	if m == nil {
+		return false
+	}
+	i := 0
+	for i < len(m[1]) && i < len(m[2]) && m[1][i] == m[2][i] {
+		i++
+	}
+	return regexp.MustCompile(`(?i)(limit|max|size|timeout|delay|ttl|retries|attempts)\w*\s*(:\s*number\s*)?=\s*[\d_]*$`).MatchString(m[1][:i]) && regexp.MustCompile(`^\d|\d$`).MatchString(m[1][max(i-1, 0):min(i+1, len(m[1]))])
+}
+
 // gathered puts the breakages that no test noticed together by the function
 // they are in. A dozen lines about one function are one thing to do.
 func (e *evidence) gathered(p *proof, fs []model.Finding) []model.Finding {
@@ -530,7 +546,7 @@ func (e *evidence) gathered(p *proof, fs []model.Finding) []model.Finding {
 			out = append(out, f)
 			continue
 		}
-		if amount.MatchString(f.Detail) {
+		if howMuch(f.Detail) {
 			small++
 			continue
 		}

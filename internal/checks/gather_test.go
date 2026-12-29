@@ -51,8 +51,21 @@ func TestBreakagesAreGatheredByFunction(t *testing.T) {
 		line string
 		want bool
 	}{{"export const MAX_ID = 200;", true}, {"const LIMIT = 4 * 1024;", true}, {"const total = 200;", false}, {"if (x > 200) {", false}} {
-		if got := amount.MatchString("Changing `" + x.line + "` to `y` breaks no test."); got != x.want {
+		if got := howMuch("Changing `" + x.line + "` to `y` breaks no test."); got != x.want {
 			t.Errorf("%s: %v", x.line, got)
+		}
+	}
+	for _, x := range []struct {
+		from, to string
+		want     bool
+	}{
+		{"function recent(since: string, limit = 200): Row[] {", "function recent(since: string, limit = 201): Row[] {", true},
+		{"function recent(pageSize: number = 50) {", "function recent(pageSize: number = 51) {", true},
+		{"function recent(limit = 200, all = true) {", "function recent(limit = 200, all = false) {", false},
+		{"const from = page * 20;", "const from = page * 21;", false},
+	} {
+		if got := howMuch("Changing `" + x.from + "` to `" + x.to + "` breaks no test."); got != x.want {
+			t.Errorf("%s: %v", x.from, got)
 		}
 	}
 }
