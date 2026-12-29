@@ -197,6 +197,14 @@ func (g *page) within(n int) bool {
 	return false
 }
 
+// Around names the function that a line of a file is in, or nothing.
+func Around(p, text string, line int) string {
+	if d := (&page{path: p, text: text}).around(line); d != nil {
+		return d.name
+	}
+	return ""
+}
+
 // around finds the function a line is in: the innermost, if several are.
 func (g *page) around(n int) *function {
 	var in *function

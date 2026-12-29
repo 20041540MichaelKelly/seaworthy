@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/20041540MichaelKelly/seaworthy/internal/model"
 	"github.com/20041540MichaelKelly/seaworthy/internal/policy"
 	"github.com/20041540MichaelKelly/seaworthy/internal/rename"
+	"github.com/20041540MichaelKelly/seaworthy/internal/review"
 )
 
 // ---- Tests: do they prove it works? ----
@@ -195,9 +198,12 @@ func tests(e *evidence) model.Check {
 			}
 		}
 	}
-	found := p.findings("tests")
+	found, old := broken(e.gathered(p, p.findings("tests")))
+	if old != "" {
+		out.Blind = append(out.Blind, old)
+	}
 	if rerr == nil {
-		found = plain(e, r, found, held)
+		found = plain(e, r, unrun(found, r.after), held)
 	}
 	// Changed answers are easier to judge next to what was asked for.
 	if asked, _, _ := Mentioned(e.Repo, e.Base, e.Head, e.About, e.Policy.Projects()).Claims(e.Tickets); len(asked) > 0 {
@@ -343,20 +349,213 @@ func plain(e *evidence, r runs, fs []model.Finding, held bool) []model.Finding {
 			edited = append(edited, u)
 		}
 	}
-	for i, u := range edited {
-		if i == 3 {
-			out = append(out, model.Finding{Rule: "test-edited", Level: model.Warn, Title: plural(len(edited)-i, "more existing test") + " changed the same way"})
-			break
+	return append(out, rewritten(edited)...)
+}
+
+// Many runners put the file in front of a test's name, some of them twice.
+var namedIn = regexp.MustCompile(`^(?:[\w@./+-]+\.(?:[cm]?[jt]sx?|py)\s+)?([\w@./+-]+\.(?:[cm]?[jt]sx?|py))(?:\s+|::)`)
+
+// rewritten says it once for each test file, however many tests in it changed.
+func rewritten(edited []upset) (out []model.Finding) {
+	type pile struct {
+		file   string
+		unsure bool
+		all    []upset
+	}
+	var piles []*pile
+	for _, u := range edited {
+		file, name := "", u.name
+		if m := namedIn.FindStringSubmatch(name); m != nil {
+			file, name = m[1], name[len(m[0]):]
 		}
-		f := model.Finding{Rule: "test-edited", Level: model.Warn, Title: "This change rewrites an existing test, and the original no longer passes: " + said(u.name),
-			Detail: u.why, Fix: "Check that the old expectation really is out of date."}
-		if u.unsure {
-			f.Title = "An existing test could not be run against the new code: " + said(u.name)
-			f.Fix = "Check by hand that what it guarded still holds."
+		var in *pile
+		for _, p := range piles {
+			if p.file == file && p.unsure == u.unsure && file != "" {
+				in = p
+			}
+		}
+		if in == nil {
+			in = &pile{file: file, unsure: u.unsure}
+			piles = append(piles, in)
+		}
+		u.name = said(name)
+		in.all = append(in.all, u)
+	}
+	for i, p := range piles {
+		if i == 3 {
+			n := 0
+			for _, q := range piles[i:] {
+				n += len(q.all)
+			}
+			return append(out, model.Finding{Rule: "test-edited", Level: model.Warn, Title: plural(n, "more existing test") + " changed the same way"})
+		}
+		one := p.all[0]
+		f := model.Finding{Rule: "test-edited", Level: model.Warn, File: p.file, Title: "This change rewrites an existing test, and the original no longer passes: " + one.name,
+			Detail: one.why, Fix: "Check that the old expectation really is out of date."}
+		if n := len(p.all); n > 1 {
+			f.Title, f.Detail = fmt.Sprintf("This change rewrites %d existing tests in one file, and the originals no longer pass", n), "Such as: "+one.name+". "+one.why
+			f.Fix = "Check that the old expectations really are out of date."
+		}
+		if p.unsure {
+			f.Title, f.Fix = "An existing test could not be run against the new code: "+one.name, "Check by hand that what it guarded still holds."
+			if n := len(p.all); n > 1 {
+				f.Title = fmt.Sprintf("%d existing tests in one file could not be run against the new code", n)
+			}
 		}
 		out = append(out, f)
 	}
 	return out
+}
+
+var (
+	ticked  = regexp.MustCompile("`([^`]+)`")
+	already = regexp.MustCompile("^`(.+?)(?:\\s+\\(in ([^)]*)\\))?` already fails without this change$")
+)
+
+// broken takes out the commands that failed before this change too. They are
+// not its doing, and said on every pull request they would hide what is.
+func broken(fs []model.Finding) (left []model.Finding, said string) {
+	in := map[string][]string{}
+	var order []string
+	for _, f := range fs {
+		m := already.FindStringSubmatch(f.Title)
+		if f.Rule != "commands" || f.Level != model.Warn || m == nil {
+			left = append(left, f)
+			continue
+		}
+		cmd := strings.TrimPrefix(m[1], "npx --no-install ")
+		if _, had := in[cmd]; !had {
+			order = append(order, cmd)
+		}
+		if in[cmd] = append(in[cmd], m[2]); m[2] == "" {
+			in[cmd][len(in[cmd])-1] = "the top folder"
+		}
+	}
+	for _, cmd := range order {
+		if said != "" {
+			said += "; "
+		}
+		said += "`" + cmd + "` in " + firstOf(in[cmd], 3)
+	}
+	if said != "" {
+		said = "what these say about it, because they were failing already: " + said
+	}
+	return
+}
+
+// unrun corrects a complaint that new tests pass on the old code, when they
+// were never run at all: a browser test often has a command of its own.
+func unrun(fs []model.Finding, ran []criteria.Case) (out []model.Finding) {
+	named := false // whether this runner says which file a test is in
+	for _, c := range ran {
+		named = named || namedIn.MatchString(c.Name)
+	}
+	for _, f := range fs {
+		if f.Rule != "failtopass" || !named || !strings.HasPrefix(f.Title, "The new tests pass on the old code too") {
+			out = append(out, f)
+			continue
+		}
+		var idle, asked []string
+		for _, m := range ticked.FindAllStringSubmatch(f.Title, -1) {
+			on := false
+			for _, c := range ran {
+				on = on || strings.Contains(c.Name, m[1])
+			}
+			if asked = append(asked, m[1]); !on {
+				idle = append(idle, m[1])
+			}
+		}
+		if len(idle) == len(asked) && len(idle) > 0 {
+			out = append(out, model.Finding{Rule: "not-run", Level: model.Warn, File: idle[0], Title: "The tests it changes are not run by the project's own test command: " + firstOf(idle, 2),
+				Detail: "So whether they pass, and whether they would notice if this change were taken out, is not known here.", Fix: "Check that they pass where they do run, such as in CI."})
+			continue
+		}
+		out = append(out, f)
+	}
+	return
+}
+
+var (
+	score = regexp.MustCompile(`^(\d+) of (\d+) `)
+	// How big a limit is, somebody decided. No test can say whether it is right.
+	amount = regexp.MustCompile("^Changing `\\s*(?:export\\s+)?(?:const|final|static)?\\s*[A-Z][A-Z0-9_]*\\s*(?::\\s*\\w+\\s*)?=\\s*-?[\\d_.*\\s]+;?`")
+)
+
+// gathered puts the breakages that no test noticed together by the function
+// they are in. A dozen lines about one function are one thing to do.
+func (e *evidence) gathered(p *proof, fs []model.Finding) []model.Finding {
+	type spot struct {
+		at    int // in out
+		in    string
+		lines []int
+	}
+	var out []model.Finding
+	spots := map[string]*spot{}
+	small := 0
+	for _, f := range fs {
+		if f.Rule != "mutation" || !strings.HasPrefix(f.Detail, "Changing `") {
+			out = append(out, f)
+			continue
+		}
+		if amount.MatchString(f.Detail) {
+			small++
+			continue
+		}
+		b, _ := e.Repo.Show(e.Head, f.File)
+		in := review.Around(f.File, string(b), f.Line)
+		key := string(f.Level) + f.File + "\x00" + in
+		if spots[key] == nil {
+			spots[key] = &spot{at: len(out), in: in}
+			out = append(out, f)
+		}
+		spots[key].lines = append(spots[key].lines, f.Line)
+	}
+	for _, s := range spots {
+		if len(s.lines) < 2 {
+			continue
+		}
+		f, what := &out[s.at], "`"+s.in+"`"
+		if s.in == "" {
+			what = "This file"
+		}
+		f.Title = fmt.Sprintf("%s can be broken in %d places without a test noticing", what, len(s.lines))
+		f.Detail = "Lines " + numbers(s.lines) + ". For example: " + lower(f.Detail)
+		f.Fix = "Add a test that looks at what it gives back in those cases."
+	}
+	// With the amounts left out, enough may have been caught after all.
+	for _, g := range p.Gates {
+		m := score.FindStringSubmatch(g.Summary)
+		if g.ID != "mutation" || m == nil || small == 0 {
+			continue
+		}
+		caught, _ := strconv.Atoi(m[1])
+		if all, _ := strconv.Atoi(m[2]); all > small && caught*5 >= (all-small)*4 {
+			for i := range out {
+				if out[i].Rule == "mutation" && out[i].Level == model.Block {
+					out[i].Level = model.Warn
+				}
+			}
+		}
+	}
+	return out
+}
+
+// numbers lists lines in order: 3, 5 and 8.
+func numbers(ns []int) string {
+	sort.Ints(ns)
+	var s []string
+	for i, n := range ns {
+		if i == 0 || n != ns[i-1] {
+			s = append(s, strconv.Itoa(n))
+		}
+	}
+	if len(s) > 8 {
+		return strings.Join(s[:8], ", ") + fmt.Sprintf(" and %d more", len(s)-8)
+	}
+	if len(s) == 1 {
+		return s[0]
+	}
+	return strings.Join(s[:len(s)-1], ", ") + " and " + s[len(s)-1]
 }
 
 func prepareEnv(p *policy.Policy) []string {
