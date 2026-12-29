@@ -147,12 +147,12 @@ Tests take minutes, and an agent has moved on by then. So the first answer comes
 seaworthy check --quick     # its packages, conflicts with the base branch, and the review
 ```
 
-The review holds a change against the code around it. It asks no model. Each thing it says is a fact about a line you can open:
+The review holds a change against the code around it. It asks no model, so it costs nothing to run, and the same change always gets the same answer. Everything it says names a line you can open:
 
 | It looks for | For example |
 |---|---|
 | Ways in that nobody guards | A new API route that does not ask who is calling, when most of the others here do. A guard that was taken out |
-| Secrets, and secrets by accident | A key in the code, a fallback such as `?? 'change-me'`, an AI key with a prefix that sends it to every browser, a code made with `Math.random` |
+| Secrets, and secrets by accident | A key in the code, a fallback such as `?? 'change-me'`, an AI key with a prefix that sends it to every browser, a sign-in code made with `Math.random` |
 | Tables anyone can read | A Supabase table with no row level security, or a policy that lets everyone write |
 | Work that only looks finished | "In a real app this would…", a payment that is simulated, made-up numbers on a dashboard, a password compared with `'1234'` |
 | Code in the wrong place | Something only a server has, in a file a browser loads, and the other way round |
@@ -161,12 +161,13 @@ The review holds a change against the code around it. It asks no model. Each thi
 | Lines that do less than they seem to | A save nobody waits for, a check that is always true, a refusal with no `return` after it, a comparison that is never true at the end of a list |
 | Changes to a database that has data in it | An edited migration, a required column with nothing to put in it, a dropped table |
 
-- **It warns and does not block**, except for a known kind of secret and a conflict left in the file.
-- **One of them may be meant.** Put the reason in a comment on that line, and it is not raised again.
+- **It warns and does not block**, except for a known kind of secret and a conflict left in the file. It goes by the shape of the code, so it is wrong at times.
+- **If the code is meant to be so**, put the reason in a comment beside it, and for most of these it is not raised again.
+- **One mistake is said once**, however many lines or files it is in.
 - **What a project does everywhere already is not raised**, nor what was there before the change. The daily scan covers one thing that was: ways in that do not ask who is calling.
 - It reads JavaScript, TypeScript, Svelte, Vue and SQL, and some of it Python. Which files are the product and which are tests, generated or borrowed is worked out from their names.
 
-**What it is worth, measured.** It is quiet, and it finds in one second what AI-made code often gets wrong. It does not find mistakes of meaning, and on a project that is well looked after those are nearly all there is. The numbers, good and bad, are in [how well it works](docs/how-well-it-works.md).
+**What it is worth, measured.** In projects made with AI tools that it had never seen, 6 in 10 of its remarks were right and worth a minute: logins anyone can pass, keys sent to every browser, payments that only pretend. In a well-kept project it found none of 43 bugs that had really happened, because those were mistakes of meaning, which rules like these cannot see. How this was measured, and the rest of the numbers, are in [how well it works](docs/how-well-it-works.md).
 
 ## What each kind of change has to show
 
@@ -386,7 +387,7 @@ Everything has a default, so an empty file, or none, is already strict. Say only
 ## What it does not do
 
 - It does not merge anything. It says what can merge; people or your merge queue do it.
-- A pass means the evidence held, not that no bug exists.
+- A pass means the evidence held, not that no bug exists. Code that does the wrong thing neatly, with tests that agree with it, [gets through](docs/how-well-it-works.md).
 - A check that cannot finish is "not proven", never a pass.
 - The order was tested as a sequence. If you merge in another order, plan again.
 - A ruling covers the one input it was made on. It shows which reading you meant, not that every case is right.
