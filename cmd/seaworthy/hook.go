@@ -226,7 +226,30 @@ func made(root, dir string, in event) bool {
 type tally struct {
 	Head, Branch, Session string
 	Wakes                 int
-	Nudged                bool // told to write a case, which is said once
+	Nudged                bool     // told to write a case, which is said once
+	Told                  []string // what a review pointed out, which is said once too
+}
+
+// told is how a finding is remembered. Its line is left out, because that moves.
+func told(f model.Finding) string { return f.Rule + "\x00" + f.File + "\x00" + f.Title }
+
+func (t *tally) heard(f model.Finding) bool {
+	for _, x := range t.Told {
+		if x == told(f) {
+			return true
+		}
+	}
+	return false
+}
+
+// sendsBack says whether the quick look alone gives Claude something to do.
+func (t *tally) sendsBack(pr *model.PR) bool {
+	for _, f := range append(pr.Problems(model.Block), pr.Problems(model.Warn)...) {
+		if f.Check == "review" && !t.heard(f) || f.Level == model.Block && f.Check != "rules" {
+			return true
+		}
+	}
+	return false
 }
 
 // watch checks the commit just made. It exits 2 to wake Claude with what needs
@@ -288,17 +311,22 @@ func watch(root string, in event) (int, error) {
 	os.Setenv("TMPDIR", tmp)
 	defer func() { os.Setenv("TMPDIR", was); os.RemoveAll(tmp) }()
 	syscall.Setpriority(syscall.PRIO_PROCESS, 0, 10) // the person is still working on this machine
-	pr, err := judge(root, base, head, branch)
+	now := tally{Head: head, Branch: branch, Session: in.Session}
+	if before.Branch == branch && before.Session == in.Session {
+		now.Wakes, now.Nudged, now.Told = before.Wakes, before.Nudged, before.Told
+	}
+	// What takes seconds comes first. If that already sends the work back, the
+	// tests would only be run on code that is about to change.
+	pr, err := judge(root, base, head, branch, true)
+	if err == nil && !now.sendsBack(pr) {
+		pr, err = judge(root, base, head, branch, false)
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "seaworthy: the last commit could not be checked:", err)
 		return 1, nil
 	}
 	if !current() {
 		return 0, nil // it has moved on, and the new commit gets a check of its own
-	}
-	now := tally{Head: head, Branch: branch, Session: in.Session}
-	if before.Branch == branch && before.Session == in.Session {
-		now.Wakes, now.Nudged = before.Wakes, before.Nudged
 	}
 	_, err = os.Stat(filepath.Join(root, ".exhibit", "app.json"))
 	text, wake := now.report(pr, err == nil)
@@ -313,7 +341,7 @@ func watch(root string, in event) (int, error) {
 	return 0, os.WriteFile(news(dir, in.Session), []byte(text), 0o600)
 }
 
-func judge(root, base, head, branch string) (*model.PR, error) {
+func judge(root, base, head, branch string, quick bool) (*model.PR, error) {
 	keep, err := last(root, "watch")
 	if err != nil {
 		return nil, err
@@ -322,7 +350,7 @@ func judge(root, base, head, branch string) (*model.PR, error) {
 	if err != nil {
 		return nil, err
 	}
-	o.Evidence = keep
+	o.Evidence, o.Quick = keep, quick
 	s, done, err := planner.Open(o)
 	if err != nil {
 		return nil, err
@@ -346,9 +374,12 @@ func (t *tally) report(pr *model.PR, starts bool) (string, bool) {
 			fix = append(fix, f)
 		}
 	}
-	nudge := false
+	nudge, review := false, false
 	for _, f := range pr.Problems(model.Warn) {
-		if (f.Rule == "not-tried" || f.Rule == "not-started") && !t.Nudged {
+		if f.Check == "review" && !t.heard(f) {
+			fix, review = append(fix, f), true
+			t.Told = append(t.Told, told(f))
+		} else if (f.Rule == "not-tried" || f.Rule == "not-started") && !t.Nudged {
 			fix, nudge = append(fix, f), true
 		} else {
 			look = append(look, f)
@@ -411,6 +442,12 @@ func (t *tally) report(pr *model.PR, starts bool) (string, bool) {
 	t.Wakes++
 	t.Nudged = t.Nudged || nudge
 	o.WriteString("\nFix this now and commit it to the same branch, which is then checked by itself. Change the code, never the check: do not skip, delete or loosen a test, a ruling or a case.")
+	if review {
+		o.WriteString(" The points under review come from the shape of the code, so look at each before you act on it: one may be meant, or wrong. Leave that one as it is. Where a reader would ask the same, say why in a comment on that line.")
+	}
+	if pr.Quick {
+		o.WriteString(" Its tests have not been run yet: that follows once this is settled.")
+	}
 	if nudge {
 		o.WriteString(" To show that it works when it runs, write a case with the exhibit:prove-fix skill and commit it.")
 		if !starts {

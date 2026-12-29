@@ -76,6 +76,10 @@ func trial(e *evidence) model.Check {
 	}
 	auto := e.proof.findings("trial")
 	opened := seen(e.proof)
+	if nowhere(auto) {
+		auto, opened = nil, false
+		out.Blind = append(out.Blind, "what its pages look like: opened on its own, the home page answers 404, as it did before this change")
+	}
 	var left []model.Finding
 	for _, f := range auto {
 		if !strings.Contains(f.Title, "nothing opened the app in a browser") { // said below, if it is still true
@@ -758,6 +762,23 @@ func explored(p string) (out []model.Finding, err error) {
 		out = append(out, model.Finding{Rule: s[m[2]:m[3]], Level: lv, Title: strings.TrimSpace(s[m[4]:m[5]]), Detail: "Found by using it. " + strings.TrimSpace(status+" "+sev) + "."})
 	}
 	return out, nil
+}
+
+// nowhere says whether the look at the home page got nothing but a 404, on
+// the old version as well as the new. That says nothing about the change.
+func nowhere(fs []model.Finding) bool {
+	lost, same := 0, false
+	for _, f := range fs {
+		switch {
+		case strings.HasPrefix(f.Title, "**Home page") && strings.Contains(f.Title, "**: 404 from "):
+			lost++
+		case strings.Contains(f.Title, "none of the screens checked look different"):
+			same = true
+		default:
+			return false
+		}
+	}
+	return lost > 0 && same
 }
 
 func seen(p *proof) bool {

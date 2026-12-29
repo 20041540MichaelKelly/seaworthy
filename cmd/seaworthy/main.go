@@ -38,7 +38,7 @@ const help = `seaworthy: which pull requests can merge now, in what order, and w
   seaworthy rule   DRAFT          before any code: run both readings of what a task leaves open, and ask you
   seaworthy rulings               every ruling made here, and whether the code keeps it
   seaworthy plan                  judge every open branch and work out what can merge
-  seaworthy check  [--head REF]   judge one branch on its own
+  seaworthy check  [--head REF]   judge one branch on its own; with --quick, in seconds and without running it
   seaworthy brief  BRANCH         write a ready-to-start task for a branch that cannot merge
   seaworthy effects COMMIT...     what past changes moved without editing it (or --head BRANCH)
   seaworthy scan                  look for known vulnerabilities in everything in use
@@ -189,6 +189,7 @@ func check(args []string) (int, error) {
 	qa := fs.String("qa", "", "a run made on your own machine: an Exhibit evidence folder, or a findings.md written up by hand")
 	about := fs.String("about", "", "branch name and title, to find the ticket when --head is a commit")
 	out := fs.String("out", "", "also write report.json and report.md to this directory")
+	quick := fs.Bool("quick", false, "only what takes seconds: its packages, conflicts, and a review of the code. Nothing of it is run")
 	if err := fs.Parse(args); err != nil {
 		return 2, err
 	}
@@ -196,6 +197,7 @@ func check(args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
+	o.Quick = *quick
 	o.Evidence = filepath.Join(*out, "evidence")
 	if *out == "" {
 		if o.Evidence, err = last(c.dir, "check"); err != nil {
@@ -223,6 +225,9 @@ func check(args []string) (int, error) {
 	}
 	live.end()
 	render.OneText(os.Stdout, &pr, colour())
+	if os.Getenv("GITHUB_ACTIONS") == "true" {
+		render.Annotate(os.Stdout, &pr, !*quick && os.Getenv("SEAWORTHY_LOOKED") == "1")
+	}
 	for _, n := range s.Notes {
 		fmt.Println("Note:", n)
 	}

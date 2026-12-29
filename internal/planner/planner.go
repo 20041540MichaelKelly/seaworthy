@@ -42,6 +42,7 @@ type Options struct {
 	Log      func(string, ...any)
 	Step     func(pr, check string) // told what is about to run
 	Memo     *memo.Store            // results from earlier runs on this machine, if any
+	Quick    bool                   // stop before anything that runs the change
 }
 
 // Session is an opened repository with the policy it will be judged by.
@@ -190,13 +191,18 @@ func (s *Session) check(p *model.PR, m *memo.Store) error {
 	}
 	defer done()
 	about, book := s.asks(p, mb)
-	p.Checks, p.Again = checks.Again(checks.Context{Repo: repo, Base: mb, Head: p.Head, Policy: s.Policy, QA: s.QA[p.Name], Now: s.Now,
+	clash := s.clash[p.Name]
+	if s.Quick && s.Policy.Mode("together") == "block" {
+		clash = s.Repo.Clash(s.BaseSHA, p.Head)
+	}
+	p.Checks, p.Again = checks.Again(checks.Context{Repo: repo, Base: mb, Head: p.Head, Today: s.BaseSHA, Quick: s.Quick, Policy: s.Policy, QA: s.QA[p.Name], Now: s.Now,
 		About: about, Tickets: book, Modules: s.modules, Known: s.Known, Shared: &s.shared, Evidence: s.evidence(p.Name),
-		Clash: s.clash[p.Name], Memo: m, Step: func(c string) {
+		Clash: clash, Memo: m, Step: func(c string) {
 			if s.Step != nil {
 				s.Step(p.Name, c)
 			}
 		}})
+	p.Quick = s.Quick
 	p.Settle()
 	return nil
 }

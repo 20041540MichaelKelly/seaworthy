@@ -66,7 +66,7 @@ jobs:
         if: always()
         run: |
           jq '.pr | {verdict, checks: [.checks[] | {name, status, summary}]}' "$RUNNER_TEMP/seaworthy/report.json"
-          jq -e '.pr.verdict == "block" and ([.pr.checks[] | select(.status == "unknown")] == []) and ([.pr.checks[].name] | contains(["security", "tests", "effects"]))' "$RUNNER_TEMP/seaworthy/report.json"
+          jq -e '.pr.verdict == "block" and ([.pr.checks[] | select(.status == "unknown")] == []) and ([.pr.checks[].name] | contains(["security", "review", "tests", "effects"]))' "$RUNNER_TEMP/seaworthy/report.json"
           jq -e '.pr.checks[] | select(.name == "security") | .status == "block" and (tostring | contains("CVE-2021-44906"))' "$RUNNER_TEMP/seaworthy/report.json"
           test '${{ steps.check.outcome }}' = failure
 

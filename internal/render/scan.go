@@ -14,6 +14,17 @@ import (
 // ScanTitle is a scan in one sentence. It is also the issue's title, so it
 // changes only when the count does.
 func ScanTitle(s *model.Scan) string {
+	t := vulnerable(s)
+	switch n := s.Open(); {
+	case n == 1:
+		t += ", and 1 way in that does not ask who is calling"
+	case n > 1:
+		t += fmt.Sprintf(", and %d ways in that do not ask who is calling", n)
+	}
+	return t
+}
+
+func vulnerable(s *model.Scan) string {
 	bad, rest := s.Count()
 	n := func(k int) string {
 		if k == 1 {
@@ -66,6 +77,13 @@ func ScanText(w io.Writer, s *model.Scan, colour bool) {
 			}
 		}
 	}
+	for _, f := range s.Doors {
+		m := k.c("33", "look")
+		if f.Waived != "" {
+			m = k.c("2", "ok  ")
+		}
+		fmt.Fprintf(w, "\n  %s  %s\n        at   %s\n        why  %s\n        fix  %s\n", m, f.Title, at(f), f.Detail, f.Fix)
+	}
 	fmt.Fprintln(w)
 }
 
@@ -94,6 +112,16 @@ func ScanMarkdown(s *model.Scan) string {
 			at = append(at, code(x))
 		}
 		fmt.Fprintf(&o, "| %s | **%s**. %s [%s](https://osv.dev/vulnerability/%s) | %s | %s |\n", m, md(f.Title), md(f.Detail), md(f.Rule), advisory(f.Rule), strings.Join(at, ", "), md(f.Fix))
+	}
+	if s.Open() > 0 {
+		o.WriteString("\n### Ways in that do not ask who is calling\n\n")
+	}
+	for _, f := range s.Doors {
+		if f.Waived != "" {
+			ok = append(ok, fmt.Sprintf("- %s in %s: %s", md(f.Title), code(at(f)), md(f.Waived)))
+			continue
+		}
+		fmt.Fprintf(&o, "- **%s** in %s. %s %s\n", md(f.Title), code(at(f)), md(f.Detail), md(f.Fix))
 	}
 	if len(ok) > 0 {
 		fmt.Fprintf(&o, "\n### Accepted for now\n\n%s\n", strings.Join(ok, "\n"))

@@ -6,7 +6,7 @@
 
 **And before that: does everyone agree on what the task means?**
 
-Every pull request can be green and `main` can still break: a test that checks nothing, a package with a known hole, a manifest the next Kubernetes release refuses to run, two people fixing the same ticket in two places. Seaworthy asks seven questions of each change, tries the merges for real, and gives one answer for the whole repository. Before the code is written, it shows you [what the task left unsaid](#precedent-decide-it-before-it-is-written), and holds the code to your answer from then on.
+Every pull request can be green and `main` can still break: a test that checks nothing, a package with a known hole, a manifest the next Kubernetes release refuses to run, two people fixing the same ticket in two places. Seaworthy asks eight questions of each change, tries the merges for real, and gives one answer for the whole repository. Before the code is written, it shows you [what the task left unsaid](#precedent-decide-it-before-it-is-written), and holds the code to your answer from then on.
 
 [![Moments from the demo: a task that can be read two ways, the page that asks which was meant, a covered Pay button caught 13 seconds after "Done", and a later change stopped for breaking that answer](docs/demo-preview.gif)](docs/demo.mp4)
 
@@ -15,12 +15,12 @@ Every pull request can be green and `main` can still break: a test that checks n
 This is the other half, seventeen open pull requests judged by one command:
 
 ```
-                          security   tests      effects    trial      tickets    cluster    together
-  ana/live-sport-price    pass       look       look       -          pass       -          pass
-  eve/make-goods          pass       STOP       -          -          pass       -          -
-  noel/fill-kids-slots    pass       pass       look       -          STOP       -          -
-  quinn/campaign-tool     STOP       pass       -          -          pass       -          -
-  rosa/simpler-day        pass       pass       pass       -          STOP       -          -
+                          security   review     tests      effects    trial      tickets    cluster    together
+  ana/live-sport-price    pass       pass       look       look       -          pass       -          pass
+  eve/make-goods          pass       look       STOP       -          -          pass       -          -
+  noel/fill-kids-slots    pass       pass       pass       look       -          STOP       -          -
+  quinn/campaign-tool     STOP       look       pass       -          -          pass       -          -
+  rosa/simpler-day        pass       pass       pass       pass       -          STOP       -          -
   ...
 
 5 of 17 pull requests can merge now, in this order.
@@ -36,7 +36,7 @@ Must wait
   kit/end-card            once the ones before it are in, ADS-7.1 stops being true: ad breaks never run past two minutes
 
 Needs a fix
-  eve/make-goods          Tests still pass when this line is broken
+  eve/make-goods          `makeGood` can be broken in 2 places without a test noticing
   finn/partner-tags       Import of a package that does not exist: vast-ctv-parser
   gil/device-list         Deployment ad-server: volume gitrepo breaks at v1.36
   hana/shop-overlay       Shop overlay - a TV remote cannot press the button
@@ -63,10 +63,10 @@ Then work as you always do. There is nothing else to type.
 |---|---|
 | You ask for something, and it could sensibly mean two things | Claude shows you both results and asks which you want, before writing the code. If nothing is open, it just starts |
 | Claude finishes a turn | What you ruled is checked. If the code goes against it, Claude carries on until it does not |
-| Claude makes a commit | It is checked in the background. If something needs work, Claude is told what, fixes it and commits again. If not, you are not disturbed |
+| Claude makes a commit | [The quick look](#the-quick-look) reads it in seconds, in the background. If something needs work, Claude is told at once. If not, its tests are run and judged. Claude fixes what comes up and commits again; if nothing does, you are not disturbed |
 | The commit has to be seen running | The app is started, old version and new, and every page is opened on both. Where that is not enough, Claude writes a case with Exhibit, and the case is kept |
-| A pull request is opened or changed | GitHub judges it, compares it with the others, and sets one `seaworthy` status |
-| A new vulnerability is published | A daily scan opens an issue |
+| A pull request is opened or changed | What the quick look finds is shown on the changed lines within a minute or two. Then GitHub judges it in full, compares it with the others, and sets one `seaworthy` status |
+| A new vulnerability is published, or a way into the app is left open | A daily scan opens an issue |
 
 **It asks before it switches on.** Checking runs your project's own code, so in each repository Claude first offers it once, in a sentence. If you say yes, it adds `seaworthy.json` and the workflows, and that file is what turns the checking on. If you say no, it does not ask again.
 
@@ -116,11 +116,12 @@ It works for functions that take and return plain data, in JavaScript, TypeScrip
 
 **Is it worth the interruption?** Tried on [ten past tasks from Clash](docs/precedent-on-clash.md), it asked something that mattered in three. That is a promising sign, not proof, and that page says why.
 
-## Seven questions, one case
+## Eight questions, one case
 
 | Check | Question |
 |---|---|
 | security | Is what it brings in safe? |
+| review | What would a careful reviewer spot? |
 | tests | Do its tests prove it works? |
 | effects | What else did it change? |
 | trial | Does it work when it is really run? |
@@ -137,6 +138,36 @@ The checks work on one shared case, in this order, and each uses what the ones b
 - **Only sound changes are compared with each other.** Seventeen pull requests make 136 pairs. Eight were sound alone, so 28 were compared.
 - **The merge order catches what pairs cannot.** The bumper, the promo and the end card fit a two-minute break in any pair and overrun it together. Only merging them in turn shows that.
 - **A security fix goes first.** When two changes cannot both go in, the one that gets rid of a serious vulnerability wins.
+
+## The quick look
+
+Tests take minutes, and an agent has moved on by then. So the first answer comes in seconds, and nothing of the change is run to get it:
+
+```bash
+seaworthy check --quick     # its packages, conflicts with the base branch, and the review
+```
+
+The review holds a change against the code around it. It asks no model, so it costs nothing to run, and the same change always gets the same answer. Everything it says names a line you can open:
+
+| It looks for | For example |
+|---|---|
+| Ways in that nobody guards | A new API route that does not ask who is calling, when most of the others here do. A guard that was taken out |
+| Secrets, and secrets by accident | A key in the code, a fallback such as `?? 'change-me'`, an AI key with a prefix that sends it to every browser, a sign-in code made with `Math.random` |
+| Tables anyone can read | A Supabase table with no row level security, or a policy that lets everyone write |
+| Work that only looks finished | "In a real app this would…", a payment that is simulated, made-up numbers on a dashboard, a password compared with `'1234'` |
+| Code in the wrong place | Something only a server has, in a file a browser loads, and the other way round |
+| One of two | A kind added to one list and not to its twin, a fix made in one of three places, a text added in one language only |
+| Names of things that are not there | A script, a file or an API address that nothing answers to |
+| Lines that do less than they seem to | A save nobody waits for, a check that is always true, a refusal with no `return` after it, a comparison that is never true at the end of a list |
+| Changes to a database that has data in it | An edited migration, a required column with nothing to put in it, a dropped table |
+
+- **It warns and does not block**, except for a known kind of secret and a conflict left in the file. It goes by the shape of the code, so it is wrong at times.
+- **If the code is meant to be so**, put the reason in a comment beside it, and for most of these it is not raised again.
+- **One mistake is said once**, however many lines or files it is in.
+- **What a project does everywhere already is not raised**, nor what was there before the change. The daily scan covers one thing that was: ways in that do not ask who is calling.
+- It reads JavaScript, TypeScript, Svelte, Vue and SQL, and some of it Python. Which files are the product and which are tests, generated or borrowed is worked out from their names.
+
+**What it is worth, measured.** In projects made with AI tools that it had never seen, 6 in 10 of its remarks were right and worth a minute: logins anyone can pass, keys sent to every browser, payments that only pretend. In a well-kept project it found none of 43 bugs that had really happened, because those were mistakes of meaning, which rules like these cannot see. How this was measured, and the rest of the numbers, are in [how well it works](docs/how-well-it-works.md).
 
 ## What each kind of change has to show
 
@@ -223,7 +254,9 @@ Seaworthy looks up every package version a change adds or upgrades, direct and i
 
 **`seaworthy scan` covers everything already in use.** A package that was safe when it was merged can have a hole published next month. The daily workflow runs the scan, and keeps one GitHub issue up to date: opened when there is something to fix, closed when there is not.
 
-It matches versions. It does not tell you whether your code reaches the vulnerable part, it does not read your own code for flaws such as SQL injection, and it does not look for leaked secrets.
+It matches versions. It does not tell you whether your code reaches the vulnerable part. Your own code is read by [the quick look](#the-quick-look), which knows the common shapes of a leaked secret, an SQL injection or a missing guard. It is not a security audit.
+
+The scan also lists every way into the app that does not ask who is calling, when three in four of the others do. If one is meant to be open, say so in a comment above it.
 
 ## Acceptance criteria that stay true
 
@@ -296,7 +329,8 @@ On your own repository, run `seaworthy plan` from the checkout. It judges every 
 ```bash
 seaworthy plan              # every branch: what can merge, and what to do next
 seaworthy brief BRANCH      # the task for one that cannot, for you or a coding agent
-seaworthy check             # the branch you are on, once it is fixed
+seaworthy check --quick     # the branch you are on, in seconds
+seaworthy check             # the same, with its tests run and judged
 seaworthy rulings           # what has been ruled here, and whether your code keeps it
 ```
 
@@ -348,12 +382,12 @@ Everything has a default, so an empty file, or none, is already strict. Say only
 
 `trial` used to be called `screens`, and the old name still works.
 
-`tickets` and `cluster` need to be told something before they can run, so they stay off until you fill in `tickets` and `kubernetes`. Until then, a change to a Kubernetes file is held as not proven; `"cluster": "off"` turns that off. `checks` sets any check to `block`, `warn` or `off`; all block except `effects`, which warns. `verify` lists what must pass after each merge, and is found for you in Node, Go and Python projects. `prepare` lists what to run in each fresh checkout before its tests, for files git does not keep, such as `["yarn build:shared", "npx prisma generate"]`. An unknown key is an error, so a typo cannot switch a check off.
+`tickets` and `cluster` need to be told something before they can run, so they stay off until you fill in `tickets` and `kubernetes`. Until then, a change to a Kubernetes file is held as not proven; `"cluster": "off"` turns that off. `checks` sets any check to `block`, `warn` or `off`; all block except `effects`, which warns. What the review finds is nearly always a warning, whatever its setting. `verify` lists what must pass after each merge, and is found for you in Node, Go and Python projects. `prepare` lists what to run in each fresh checkout before its tests, for files git does not keep, such as `["yarn build:shared", "npx prisma generate"]`. An unknown key is an error, so a typo cannot switch a check off.
 
 ## What it does not do
 
 - It does not merge anything. It says what can merge; people or your merge queue do it.
-- A pass means the evidence held, not that no bug exists.
+- A pass means the evidence held, not that no bug exists. Code that does the wrong thing neatly, with tests that agree with it, [gets through](docs/how-well-it-works.md).
 - A check that cannot finish is "not proven", never a pass.
 - The order was tested as a sequence. If you merge in another order, plan again.
 - A ruling covers the one input it was made on. It shows which reading you meant, not that every case is right.

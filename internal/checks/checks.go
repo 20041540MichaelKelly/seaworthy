@@ -32,6 +32,7 @@ type Context struct {
 	Repo   gitx.Repo // scratch clone
 	Base   string    // commit the branch left the base at
 	Head   string
+	Today  string // where the base branch is now, if that is known
 	Policy *policy.Policy
 	QA     string // a run made by hand: Exhibit's evidence, or a findings.md, if there is one
 	Now    time.Time
@@ -45,6 +46,7 @@ type Context struct {
 	Evidence string // where to keep the evidence of a trial, if anywhere
 
 	Clash []string // files that conflict with today's base branch, when that has been asked
+	Quick bool     // stop before anything that runs the change
 
 	Memo *memo.Store  // results from earlier runs; nil means there are none
 	Step func(string) // told which check is about to run
@@ -134,11 +136,14 @@ func Again(c Context) (out []model.Check, again bool) {
 	for _, x := range []struct {
 		name string
 		do   func(*evidence) model.Check
-	}{{"security", security}, {"tests", tests}, {"effects", sideEffects}, {"trial", trial}, {"tickets", tickets}, {"cluster", cluster}} {
+	}{{"security", security}, {"review", reviewed}, {"tests", tests}, {"effects", sideEffects}, {"trial", trial}, {"tickets", tickets}, {"cluster", cluster}} {
 		if x.name == "tests" && len(c.Clash) > 0 {
 			// It cannot be merged as it stands, and settling the conflict changes
 			// the code, so whatever its tests say now would have to be asked again.
 			out = append(out, stuck(c))
+			break
+		}
+		if x.name == "tests" && c.Quick {
 			break
 		}
 		if x.name == "tests" && e.unsafe == "" { // everything before this was asked afresh
