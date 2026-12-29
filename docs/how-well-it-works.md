@@ -11,7 +11,7 @@ Claude wrote the rules, ran the tests and judged the results. No person has chec
 | Does [the quick look](../README.md#the-quick-look) find what AI-made projects get wrong? | Often. In the last test on projects it had never seen, 31 of 50 remarks were right and worth a minute |
 | Does it find the bugs of a project that is well kept? | No. It found 0 of 43 |
 | Does it cry wolf there? | Hardly. One remark on 42 ordinary changes, and that one was wrong |
-| How long does it take? | A third of a second for a usual change, 1.2 seconds for the slowest |
+| How long does the reading take? | A third of a second for a usual change there, and 1.2 seconds for the slowest. Looking up new packages comes on top |
 | Does judging in full find those bugs? | Not by itself. It found 0 of 5, and pointed near 2 |
 
 So it is worth having against careless mistakes, and little use against a change that does the wrong thing neatly. For that, somebody has to say what was wanted: see [Precedent](../README.md#precedent-decide-it-before-it-is-written).
@@ -26,7 +26,7 @@ So it is worth having against careless mistakes, and little use against a change
 - **Near**: a remark about the same function, for another reason.
 - **False alarm**: a remark on an ordinary change that is untrue, or true and not worth a minute.
 
-**The quick look** was finished before anyone looked at these:
+**The quick look** was frozen before it was run on these:
 
 | | Changes | Result |
 |---|---|---|
@@ -74,7 +74,7 @@ Some of what it found, in those 120 projects and the 36 others that the rules we
 - made-up growth figures on an administrator's page
 - a server that signs its tokens with "change-me" if nobody set a secret
 
-What it was wrong about most: something that is open on purpose, a file that a framework loads by its name, and code that is untidy but does no harm. About one in five of its remarks is a file that nothing uses, which is true more often than it matters.
+What it was wrong about most: something that is open on purpose, a file that a framework loads by its name, and code that is untidy but does no harm. About one in four of its remarks is about a file that nothing uses, which is true more often than it matters.
 
 ## What was not measured
 
