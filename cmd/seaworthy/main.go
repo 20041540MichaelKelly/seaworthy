@@ -268,7 +268,7 @@ func plan(args []string) (int, error) {
 	prs := fs.String("prs", "", "JSON list of pull requests, from `seaworthy collect` (default: every local branch)")
 	results := fs.String("results", "", "directory of earlier check results, from `seaworthy collect`")
 	name := fs.String("name", "", "repository name to show")
-	out := fs.String("out", "", "write plan.json, plan.md and board.html to this directory")
+	out := fs.String("out", "", "write plan.json, plan.md, board.html and summary.html to this directory")
 	if err := fs.Parse(args); err != nil {
 		return 2, err
 	}
@@ -338,7 +338,10 @@ func plan(args []string) (int, error) {
 	if err := os.WriteFile(filepath.Join(*out, "plan.md"), []byte(render.Markdown(p)), 0o644); err != nil {
 		return 2, err
 	}
-	if err := writeBoard(filepath.Join(*out, "board.html"), []*model.Plan{p}); err != nil {
+	if err := writePage(filepath.Join(*out, "board.html"), []*model.Plan{p}, render.Board); err != nil {
+		return 2, err
+	}
+	if err := writePage(filepath.Join(*out, "summary.html"), []*model.Plan{p}, render.Summary); err != nil {
 		return 2, err
 	}
 	if n := render.Next(p); n != "" {
@@ -346,6 +349,7 @@ func plan(args []string) (int, error) {
 	}
 	if shown {
 		fmt.Println("Page:", filepath.Join(*out, "board.html"))
+		fmt.Println("In plain words:", filepath.Join(*out, "summary.html"))
 	}
 	return 0, summary(render.Markdown(p))
 }
@@ -417,7 +421,8 @@ func briefCmd(args []string) (int, error) {
 
 func board(args []string) (int, error) {
 	fs := flags("board")
-	out := fs.String("o", "board.html", "page to write")
+	out := fs.String("o", "", "page to write (default: board.html, or summary.html with --plain)")
+	plain := fs.Bool("plain", false, "write the page for people who do not read code")
 	if err := fs.Parse(args); err != nil {
 		return 2, err
 	}
@@ -432,7 +437,14 @@ func board(args []string) (int, error) {
 		}
 		ps = append(ps, p)
 	}
-	if err := writeBoard(*out, ps); err != nil {
+	page, name := render.Board, "board.html"
+	if *plain {
+		page, name = render.Summary, "summary.html"
+	}
+	if *out == "" {
+		*out = name
+	}
+	if err := writePage(*out, ps, page); err != nil {
 		return 2, err
 	}
 	fmt.Println("wrote", *out)
@@ -512,12 +524,12 @@ func writeJSON(path string, v any) error {
 	return os.WriteFile(path, append(b, '\n'), 0o644)
 }
 
-func writeBoard(path string, ps []*model.Plan) error {
+func writePage(path string, ps []*model.Plan, page func(io.Writer, []*model.Plan) error) error {
 	f, err := os.Create(path)
 	if err != nil {
 		return err
 	}
-	if err := render.Board(f, ps); err != nil {
+	if err := page(f, ps); err != nil {
 		f.Close()
 		return err
 	}
