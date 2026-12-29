@@ -308,7 +308,7 @@ func TestTheQuickLookGoesFirst(t *testing.T) {
 	p.git("checkout", "-q", "-b", "mine")
 	p.git("commit", "-q", "-m", "find")
 	code, _, say := p.hook("watch", nil)
-	if code != 2 || !strings.Contains(say, "review: Builds a database query out of text") || !strings.Contains(say, "(find.js:1)") || !strings.Contains(say, "give the reason in a comment on that line") || !strings.Contains(say, "tests have not been run yet") {
+	if code != 2 || !strings.Contains(say, "review: Builds a database query out of text") || !strings.Contains(say, "(find.js:1)") || !strings.Contains(say, "one may be meant, or wrong") || !strings.Contains(say, "tests have not been run yet") {
 		t.Errorf("code %d: %s", code, say)
 	}
 	if n := p.checks(); n != 0 {
