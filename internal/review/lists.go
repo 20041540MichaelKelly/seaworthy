@@ -332,7 +332,7 @@ type address struct {
 func (k *look) answers() map[string][]address {
 	out := map[string][]address{}
 	for _, p := range k.now.Paths() {
-		if !route.MatchString(p) || tests.MatchString(p) || strings.Contains(path.Base(p), "page.server") || strings.Contains(path.Base(p), "layout.server") {
+		if !route.MatchString(p) || trial(p) || strings.Contains(path.Base(p), "page.server") || strings.Contains(path.Base(p), "layout.server") {
 			continue
 		}
 		app := k.app(p)

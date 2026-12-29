@@ -48,9 +48,13 @@ func (k *look) slips() {
 				continue
 			}
 			t := code[l.N-1]
+			chain := t // with what was replaced on the lines before
+			for i := l.N - 1; i > 0 && i > l.N-5 && strings.HasPrefix(strings.TrimSpace(code[i]), "."); i-- {
+				chain = code[i-1] + chain
+			}
 			for _, s := range slips {
 				m := s.re.FindStringSubmatch(t)
-				if m == nil || s.rule == "bare-commas" && !regexp.MustCompile(`(?i)csv|rows|header|column|export`).MatchString(t) || s.unless != nil && s.unless.MatchString(t) || g.explained(l.N) || s.rule == "empty-is-true" && (m[1] != m[2] || regexp.MustCompile(`\b`+regexp.QuoteMeta(m[1])+`\s*=\s*[^;\n]*\.(match|exec)\(`).MatchString(g.code)) {
+				if m == nil || s.rule == "bare-commas" && !regexp.MustCompile(`(?i)csv|rows|header|column|export`).MatchString(t) || s.unless != nil && s.unless.MatchString(chain) || g.explained(l.N) || s.rule == "empty-is-true" && (m[1] != m[2] || regexp.MustCompile(`\b`+regexp.QuoteMeta(m[1])+`\s*=\s*[^;\n]*\.(match|exec)\(`).MatchString(g.code)) {
 					continue
 				}
 				k.also(s.rule, c.Path, l.N, s.title, clip(t, 90), s.why, s.fix)
@@ -423,7 +427,11 @@ func (k *look) data() {
 		if path.Ext(c.Path) != ".sql" {
 			continue
 		}
-		s := regexp.MustCompile(`--[^\n]*`).ReplaceAllStringFunc(k.now.Read(c.Path), func(s string) string { return strings.Repeat(" ", len(s)) })
+		up := k.now.Read(c.Path)
+		if m := regexp.MustCompile(`(?im)^\s*--\s*(?:\+\s*)?(?:(?:migrate|goose|dbmate)\b[: ]*)?(?:down|rollback|revert)\b`).FindStringIndex(up); m != nil {
+			up = up[:m[0]] // the rest takes it all back, and only runs when asked to
+		}
+		s := regexp.MustCompile(`--[^\n]*`).ReplaceAllStringFunc(up, func(s string) string { return strings.Repeat(" ", len(s)) })
 		made := map[string]bool{}
 		for _, m := range newTable.FindAllStringSubmatch(s, -1) {
 			made[m[2]] = true

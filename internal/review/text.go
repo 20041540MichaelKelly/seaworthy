@@ -22,7 +22,16 @@ var (
 // product says whether a file is part of what is shipped: not a test, not
 // generated, and not somebody else's.
 func product(p string) bool {
-	return source.MatchString(p) && !hiddenDir.MatchString(p) && !tests.MatchString(p) && !made.MatchString(p) && !taken.MatchString(p)
+	return source.MatchString(p) && !hiddenDir.MatchString(p) && !trial(p) && !made.MatchString(p) && !taken.MatchString(p)
+}
+
+// trial says whether a file is only there to test with. A way into the app may
+// well be called test-call, so of those only the folders above them count.
+func trial(p string) bool {
+	if m := regexp.MustCompile(`^(.*?/)??(?:src/)?(?:routes|app|pages)/`).FindString(p); m != "" && route.MatchString(p) {
+		p = m
+	}
+	return tests.MatchString(p)
 }
 
 // blank returns a file twice, each the same length as the original so that

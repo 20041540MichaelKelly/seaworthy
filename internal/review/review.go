@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -41,8 +42,8 @@ type look struct {
 	all      []gitx.Change // and those that are gone
 	pages    map[string]*page
 	net      *graph
-	kin      map[string][]door // by app
-	seen     map[string]string // each secret, and the first file it was in
+	kin      map[string][]door  // by app
+	spread   map[string]*spread // what was found in more than one file
 	out      []model.Finding
 }
 
@@ -121,8 +122,40 @@ func Look(repo gitx.Repo, base, head, today string) (*Report, error) {
 	for _, x := range rules {
 		k.try(x.name, x.do, rep)
 	}
+	for _, s := range k.spread {
+		if len(s.more) == 0 {
+			continue
+		}
+		for i, f := range k.out {
+			if f.Rule == s.rule && f.File == s.first && strings.Contains(f.Title, s.what) {
+				k.out[i].Detail = strings.TrimSpace(f.Detail + " The same is in " + some(s.more, 4) + ".")
+			}
+		}
+	}
 	rep.Findings = k.out
 	return rep, nil
+}
+
+// spread is one thing that stands in several files. A secret in three files is
+// one secret, and one address of somebody's own machine is one mistake.
+type spread struct {
+	rule, what, first string
+	more              []string
+}
+
+func (k *look) elsewhere(rule, what, file string) bool {
+	if k.spread == nil {
+		k.spread = map[string]*spread{}
+	}
+	s := k.spread[rule+" "+what]
+	if s == nil || strings.HasPrefix(what, "-----") { // every private key starts like that
+		k.spread[rule+" "+what] = &spread{rule, what[:min(4, len(what))], file, nil}
+		return false
+	}
+	if s.first != file && !slices.Contains(s.more, file) {
+		s.more = append(s.more, file)
+	}
+	return s.first != file
 }
 
 // try keeps a mistake in one rule from hiding what the others see. It is

@@ -367,6 +367,9 @@ var (
 // hidden is a setting read the way a server does, or by a page Vite builds.
 var hidden = regexp.MustCompile(`\bprocess\.env\.([A-Z][A-Z0-9_]+)|\bimport\.meta\.env\.([A-Z][A-Z0-9_]+)`)
 
+// stoodIn is what Next.js puts something harmless in the place of.
+var stoodIn = regexp.MustCompile(`^process|^Buffer|^__|['"](path|os|crypto|stream|http|https)['"]`)
+
 // nexts says whether a file belongs to a Next.js app.
 func (k *look) nexts(p string) bool {
 	return strings.Contains(k.now.Read(path.Join(home(k.now, p), "package.json")), `"next"`)
@@ -394,7 +397,7 @@ func (k *look) places() {
 			}
 			if m := onlyNode.FindString(code[l.N-1]); m != "" {
 				by, there := k.graph().browser()[c.Path]
-				if !there {
+				if !there || k.nexts(c.Path) && stoodIn.MatchString(m) || k.again("server-only", c.Path) {
 					continue
 				}
 				k.say("server-only", model.Warn, c.Path, l.N, "`"+clip(m, 40)+"` only exists on a server, and a browser loads this file", k.graph().chain(c.Path, by),

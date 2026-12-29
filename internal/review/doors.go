@@ -189,6 +189,10 @@ func asksIn(s string) []string {
 	return out
 }
 
+// looksUp is what a door does that can give somebody's data away. One that only
+// gives out what is written in the code has nothing to guard.
+var looksUp = regexp.MustCompile(`(?i)\bawait\b|\.\s*(?:query|execute|exec|prepare|raw|find\w*|select|from|get\w*|all|first|one|fetch\w*|aggregate|count|scan|read\w*|load\w*|then|\$\w+)\s*[(<]|\((?:[^()]*\b)?(?:db|session|conn|client|store|repo)\b|\b(?:open|read\w+|load\w+|fetch\w*|get[A-Z_]\w*|find\w+|query\w*)\s*\(`)
+
 // door works out whether one asks, following it into functions of its own file.
 func (k *look) door(g *page, name string, line int, write bool, body string) door {
 	d := door{name: name, file: g.path, line: line, write: write}
@@ -202,7 +206,7 @@ func (k *look) door(g *page, name string, line int, write bool, body string) doo
 	for from > 0 && (strings.HasPrefix(strings.TrimSpace(g.lines[from-1]), "*") || strings.HasPrefix(strings.TrimSpace(g.lines[from-1]), "/") || strings.HasPrefix(strings.TrimSpace(g.lines[from-1]), "#")) {
 		from--
 	}
-	d.open = anyone.MatchString(g.path) || meant.MatchString(g.comments(from, to)) || meant.MatchString(g.comments(0, 30))
+	d.open = !write && !looksUp.MatchString(regexp.MustCompile(`(?m)^\s*@.*$|^\s*\w+\s*\.\s*(get|all|use)\s*\(`).ReplaceAllString(all, "")) || anyone.MatchString(g.path) || meant.MatchString(g.comments(from, to)) || meant.MatchString(g.comments(0, 30))
 	return d
 }
 

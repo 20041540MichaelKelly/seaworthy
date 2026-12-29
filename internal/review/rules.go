@@ -79,36 +79,20 @@ func (k *look) secrets() {
 					what, shown = "the value of "+m[1], m[2]
 				}
 			}
-			if what != "" && !k.told(shown, c.Path) {
+			if what != "" && !k.elsewhere("secret", shown, c.Path) {
 				k.say("secret", model.Block, c.Path, l.N, "Holds "+what+": "+shown[:min(8, len(shown))]+"…", everyone, "Replace it where it was made, so that this one stops working, and read the new one from a setting.")
 			}
 			if what != "" {
 				continue
 			}
-			if m := dressed.FindStringSubmatch(l.Text); m != nil && product(c.Path) && muddle(m[2]) > 3.6 && strings.ContainsAny(m[2], "0123456789") && !strings.Contains(m[2], "..") && !regexp.MustCompile(`^[a-z]+([-_.][a-z0-9]+)+$`).MatchString(m[2]) && !k.told(m[2], c.Path) {
+			if m := dressed.FindStringSubmatch(l.Text); m != nil && strings.HasPrefix(m[2], "AIza") && strings.Contains(k.now.Read(c.Path), "authDomain") {
+				continue // the key of a Firebase page is there for all to see, and its rules are what guards it
+			}
+			if m := dressed.FindStringSubmatch(l.Text); m != nil && product(c.Path) && muddle(m[2]) > 3.6 && strings.ContainsAny(m[2], "0123456789") && !strings.Contains(m[2], "..") && !regexp.MustCompile(`^[a-z]+([-_.][a-z0-9]+)+$`).MatchString(m[2]) && !k.elsewhere("secret", m[2], c.Path) {
 				k.say("secret", model.Warn, c.Path, l.N, "`"+m[1]+"` looks like a real secret written into the code: "+m[2][:4]+"…", everyone, "If it is real, replace it where it was made and read the new one from a setting.")
 			}
 		}
 	}
-}
-
-// told says whether a secret was already found in another file, and adds this one to it.
-func (k *look) told(secret, file string) bool {
-	if k.seen == nil {
-		k.seen = map[string]string{}
-	}
-	first, ok := k.seen[secret]
-	if !ok || strings.HasPrefix(secret, "-----") { // every private key starts like that
-		k.seen[secret] = file
-		return false
-	}
-	for i, f := range k.out {
-		if f.Rule == "secret" && f.File == first && first != file && strings.Contains(f.Title, secret[:4]) && !strings.Contains(f.Detail, file) {
-			k.out[i].Detail += " It is in " + file + " too."
-			break
-		}
-	}
-	return true
 }
 
 // keyed says whether what follows the first line of a key is a key.
@@ -191,7 +175,7 @@ var risky = []struct {
 		"That only works if passwords are stored as they are, so whoever sees the table has them all.", "Store a hash, from bcrypt, scrypt or argon2, and compare with its own function."},
 	{"known-secret", "Falls back to a secret that everyone can read here", regexp.MustCompile(`(?i)\w*(?:secret|private_?key|jwt_?key|signing_?key|encryption_?key|password)\w*['"]?\]?\s*\)?\s*(?:\|\||\?\?)\s*['"][^'"\s]{3,}['"]|(?:getenv|environ\.get)\(\s*['"]\w*(?:SECRET|PRIVATE_KEY|JWT|PASSWORD)\w*['"]\s*,\s*['"][^'"\s]{3,}['"]`), regexp.MustCompile(`(?:\|\||\?\?|,)\s*['"][A-Z][A-Z0-9_]+['"]|(?i:password|secret|key)_?(?i:method|mode|type|policy|field|name|label|hint|length|reset|url|path|id|source|provider)\w*['"]?\]?\s*\)?\s*(?:\|\||\?\?)`),
 		"If the setting is ever missing, nobody notices, and anyone can sign what they like.", "Stop with an error when it is missing."},
-	{"open-cookie", "Lets any script on the page read the sign-in cookie", regexp.MustCompile(`\bres(?:ponse)?\.cookie\(\s*['"]\w*(?i:token|session|auth|jwt)\w*['"]|\bdocument\.cookie\s*=\s*['"` + "`" + `]\w*(?i:token|session|auth|jwt)\w*=`), regexp.MustCompile(`(?i)httpOnly|\{\s*$|options|opts|config`),
+	{"open-cookie", "Lets any script on the page read the sign-in cookie", regexp.MustCompile(`\bres(?:ponse)?\.cookie\(\s*['"]\w*(?i:token|session|auth|jwt)\w*['"]|\bdocument\.cookie\s*=\s*['"` + "`" + `]\w*(?i:token|session|auth|jwt)\w*=`), regexp.MustCompile(`(?i)httpOnly|\{\s*$|options|opts|config|1970|max-age=0`),
 		"One script that should not be there is enough to take over the account.", "Set httpOnly, secure and sameSite."},
 	{"callers-choice", "Opens whatever the caller names", regexp.MustCompile(`\b(?:readFile|readFileSync|createReadStream|sendFile|unlink|unlinkSync|writeFile|writeFileSync|rm|rmSync)\([^;\n]*(?:\breq(?:uest)?\s*\.\s*(?:query|params|body|nextUrl)\b|searchParams\.get\()|\bfetch\([^;\n]*(?:\breq(?:uest)?\s*\.\s*(?:query|params|body)\b|searchParams\.get\()`), regexp.MustCompile(`(?i)basename|allow|encodeURIComponent|safe`),
 		"A name such as ../../.env, or an address inside your own network, is as good as any other.", "Look the name up in a list of what may be asked for."},
@@ -252,6 +236,10 @@ func (k *look) risks() {
 				case "unchecked-token":
 					if path.Ext(c.Path) == ".py" && !strings.Contains(t, "verify_signature") {
 						continue // there it does check, unless told not to
+					}
+				case "own-machine":
+					if k.elsewhere(r.rule, regexp.MustCompile(`(?:localhost|127\.0\.0\.1)(?::\d+)?`).FindString(t), c.Path) {
+						continue
 					}
 				case "runs-text":
 					if strings.Contains(t, "yaml.load(") && path.Ext(c.Path) != ".py" {
@@ -663,6 +651,17 @@ func (k *look) habit() bool {
 	return false
 }
 
+// asked is the name of the function or method a line is in.
+func (g *page) asked(n int) string {
+	lines := strings.Split(g.bones, "\n")
+	for i := min(n, len(lines)) - 1; i >= 0 && i > n-30; i-- {
+		if m := regexp.MustCompile(`^\s*(?:(?:export|default|public|private|protected|static|async|function|const|let)\s+)*([A-Za-z_$][\w$]*)\s*(?::[^=]*)?(?:=\s*(?:async\s*)?)?\([^;]*$`).FindStringSubmatch(lines[i]); m != nil && !regexp.MustCompile(`^(if|for|while|switch|catch|return|await|throw)$`).MatchString(m[1]) && strings.Contains(lines[i], "{") {
+			return m[1]
+		}
+	}
+	return ""
+}
+
 func (k *look) failures() {
 	used := 0 // to it: 0 is not known yet, 1 no, 2 yes
 	for _, c := range k.changes {
@@ -675,6 +674,9 @@ func (k *look) failures() {
 			gets, here := drops[l.N]
 			if !here || !at[l.N] {
 				continue
+			}
+			if gets == "false" && regexp.MustCompile(`^(can|may|is|has|should|allow|check|valid|verif)`).MatchString(g.asked(l.N)) {
+				continue // when in doubt, no: that is how such a question should be answered
 			}
 			if used == 0 {
 				if used = 1; k.habit() {
@@ -747,6 +749,23 @@ func varies(args string) bool {
 	return false
 }
 
+// chosen says whether part of what is asked for is typed or picked right here,
+// and so can change again before the answer is in.
+func chosen(code, args string) bool {
+	said := regexp.MustCompile("(?s)`[^`]*`|'[^'\n]*'|\"[^\"\n]*\"").ReplaceAllString(args, "")
+	for _, h := range hole.FindAllStringSubmatch(args, -1) {
+		said += " " + h[1]
+	}
+	for _, x := range regexp.MustCompile(`(?:^|[^.\w$])([A-Za-z_$][\w$]*)`).FindAllStringSubmatch(said, -1) {
+		root := regexp.QuoteMeta(x[1])
+		if regexp.MustCompile(`(?i)^(\w*(query|search|term|filter|debounced|typed|input|phone|text)\w*|page|tab)$`).MatchString(x[1]) ||
+			regexp.MustCompile(`\b(?:const|let)\s*\[\s*`+root+`\s*,|\blet\s+`+root+`\s*(?::[^=\n]+)?=\s*\$state\b|\bconst\s+`+root+`\s*=\s*(?:ref|reactive)\(`).MatchString(code) {
+			return true
+		}
+	}
+	return false
+}
+
 var steadyName = regexp.MustCompile(`(?i)url|base|api|host|endpoint|config|client|token|locale|lang|router|navigate|toast|dispatch|supabase|^db$|^t$|^(null|true|false|undefined|this)$|options|headers|signal|key$|(?-i:^[A-Z0-9_]+$)|=>`)
 
 func (k *look) screens() {
@@ -787,8 +806,8 @@ func (k *look) screens() {
 			if ask == nil {
 				ask = awaitOf.FindStringSubmatch(code2[w[0]:])
 			}
-			if ask == nil || !varies(ask[1]) {
-				continue // it asks for the same thing every time
+			if ask == nil || !varies(ask[1]) || !chosen(g.code, ask[1]) {
+				continue // it asks for the same thing every time, or for what the page around it decides
 			}
 			k.say("late-answer", model.Warn, c.Path, from, "An answer that comes back late replaces a newer one here", "This runs again when what it depends on changes, and the first request can finish last.", "Drop the answer if it is no longer the latest one asked for.")
 		}
@@ -819,6 +838,9 @@ func (k *look) unfinished() {
 			t := strings.TrimSpace(l.Text)
 			if !at[l.N] || !holds(strings.ToLower(t), words) || strings.Contains(had, t) || regexp.MustCompile(`placeholder\s*[=:]|(?i)\btests?\b`).MatchString(l.Text) {
 				continue
+			}
+			if regexp.MustCompile(`^//\s*//`).MatchString(t) || strings.Contains(strings.ToLower(t), "env") && strings.Contains(strings.ToLower(strings.Join(k.open(c.Path).lines[min(l.N, len(k.open(c.Path).lines)):min(l.N+3, len(k.open(c.Path).lines))], " ")), "env") {
+				continue // code that is switched off, or a setting that is read right below
 			}
 			if unready.MatchString(t) && !denied.MatchString(t) {
 				if !said[t] || c.Path == last { // the same words in another file are the same piece of work
@@ -860,7 +882,7 @@ func (k *look) users() map[string]int {
 
 var helps = regexp.MustCompile(`['"](vitest|jest|@jest/\w+|chai|mocha|node:test|@playwright/test|@testing-library/[\w-]+|@storybook/[\w-]+|cypress|sinon|msw|supertest)(/[\w-]+)*['"]`)
 
-var conventional = regexp.MustCompile(`(^|/)(\+[\w.@()-]+|hooks(\.\w+)?|route|middleware|proxy|instrumentation|page|layout|template|loading|error|global-error|not-found|default|forbidden|unauthorized|robots|sitemap|manifest|icon|apple-icon|opengraph-image|twitter-image|entry[.-]\w+|index|main|mod|app|server|client|router|start|worker|service-worker|sw|params/[^/]+|i18n/request|[^/]*\.(config|setup)|[^/]*global-?setup[^/]*|[^/]*\.remote)\.[jt]sx?$|(^|/)(\+[\w@()-]+|App)\.svelte$|(^|/)(pages|routes|commands|migrations|plugins|functions|workers?|jobs|cron|cli|bin|layouts|skills|assets|registry|showcase)/`)
+var conventional = regexp.MustCompile(`(^|/)(\+[\w.@()-]+|hooks(\.\w+)?|route|middleware|proxy|instrumentation|page|layout|template|loading|error|global-error|not-found|default|forbidden|unauthorized|robots|sitemap|manifest|icon|apple-icon|opengraph-image|twitter-image|entry[.-]\w+|index|main|mod|app|server|client|router|start|worker|service-worker|sw|params/[^/]+|i18n/request|[^/]*\.(config|setup)|[^/]*global-?setup[^/]*|[^/]*\.remote)\.[jt]sx?$|(^|/)(\+[\w@()-]+|App)\.svelte$|(^|/)(pages|routes|commands|migrations|plugins|functions|workers?|jobs|cron|cli|bin|layouts|skills|assets|registry|showcase|convex)/`)
 
 func (k *look) unused() {
 	type idle struct{ file, why string }
@@ -886,8 +908,8 @@ func (k *look) unused() {
 			if p == c.Path || unread.MatchString(p) || made.MatchString(p) || strings.HasSuffix(p, ".md") {
 				continue
 			}
-			if s := k.now.Read(p); !script.MatchString(p) && strings.Contains(s, base) || script.MatchString(p) && !tests.MatchString(p) && strings.Contains(s, stem) && globs.MatchString(s) {
-				named = true // a page, a build file, or something that loads a whole folder
+			if s := k.now.Read(p); !script.MatchString(p) && strings.Contains(s, base) || script.MatchString(p) && !tests.MatchString(p) && strings.Contains(s, stem) && (globs.MatchString(s) || regexp.MustCompile(`(?m)^\s*(//|\{?/\*).*\bimport\b.*\b`+regexp.QuoteMeta(stem)+`\b`).MatchString(s)) {
+				named = true // a page, a build file, something that loads a whole folder, or a line switched off for now
 				break
 			}
 		}
