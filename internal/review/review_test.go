@@ -263,6 +263,49 @@ func TestDailyLook(t *testing.T) {
 	}
 }
 
+// Ten things of one kind are one thing to look at.
+func TestOnce(t *testing.T) {
+	open := func(names ...string) (out string) {
+		for _, n := range names {
+			out += fmt.Sprintf("@router.post('/%s')\nasync def %s(id: int):\n    return wipe(id)\n\n", n, n)
+		}
+		return out
+	}
+	kept := "@router.post('/a')\nasync def a(x: X, me=Depends(require_admin)):\n    return 1\n\n@router.get('/b')\nasync def b(me=Depends(require_admin)):\n    return 1\n\n"
+	for i := 0; i < 11; i++ {
+		kept += fmt.Sprintf("@router.post('/k%d')\nasync def k%d(x: X, me=Depends(require_admin)):\n    return 1\n\n", i, i)
+	}
+	for _, c := range []struct {
+		name  string
+		after files
+		want  []string // title | detail
+	}{
+		{"two in one file", files{"shop.py": open("wipe", "drop")}, []string{
+			"shop.py:2 2 ways in here do not ask who is calling | They are wipe and drop. 13 of the 15 ways into this app do, with Depends(require_admin)."}},
+		{"in four files", files{"a1.py": open("one"), "a2.py": open("two"), "a3.py": open("three"), "a4.py": open("four")}, []string{
+			"a1.py:2 4 ways in do not ask who is calling | They are a1.py:2, a2.py:2, a3.py:2 and a4.py:2. 13 of the 17 ways into this app do, with Depends(require_admin)."}},
+		{"not finished, three times over", files{"src/a.ts": "// In a real app this would charge the card.\nexport const a = 1;\n// Simulate an API call\n// Simulate a network error\n", "src/index.ts": "import { a } from './a';\n// Simulate an API call\nconsole.log(a);\n"}, []string{
+			"src/a.ts:1 Says itself that it is not finished: `// In a real app this would charge the card.` | There are 2 more like it in this file."}},
+		{"answers nobody looked at", files{"src/index.ts": "const a = await fetch('/a');\nshow(await a.json());\nconst b = await fetch('/b');\nshow(await b.json());\n"}, []string{
+			"src/index.ts:1 Reads the answer without looking whether the request worked | fetch does not fail on a 404 or a 500, so an error page is read as if it were the data. There is 1 more like it in this file."}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, at := repo(t, files{"api.py": kept, "package.json": "{}"}, c.after)
+			rep, err := Look(r, at[0], at[1], "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, f := range rep.Findings {
+				got = append(got, fmt.Sprintf("%s:%d %s | %s", f.File, f.Line, f.Title, f.Detail))
+			}
+			if strings.Join(got, "\n") != strings.Join(c.want, "\n") {
+				t.Errorf("said\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(c.want, "\n  "))
+			}
+		})
+	}
+}
+
 func TestBlank(t *testing.T) {
 	for _, c := range []struct{ path, text, code, bones string }{
 		{"a.ts", "a('x // y'); // z", "a('x // y');     ", "a('      ');     "},

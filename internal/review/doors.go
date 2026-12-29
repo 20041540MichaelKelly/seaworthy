@@ -26,6 +26,7 @@ type door struct {
 	write bool
 	asks  []string // what it calls to find out who is calling
 	open  bool     // it says that anyone may
+	had   bool     // it was there before this change
 }
 
 var (
@@ -176,6 +177,9 @@ func asksIn(s string) []string {
 	var out []string
 	for _, x := range asking.FindAllString(s, -1) {
 		x = strings.Trim(strings.TrimRight(x, " \t\n(<"), `'"`)
+		if strings.Contains(x, "(") {
+			x += ")"
+		}
 		if !seen[x] && !tidying.MatchString(x) {
 			seen[x] = true
 			out = append(out, x)
@@ -322,30 +326,88 @@ func (k *look) doors() {
 				old = append(old, d)
 			}
 		}
+		var lax []door
 		for _, write := range []bool{true, false} {
 			yes, kin, _ := norm(old, write, door{})
 			began := !usual(yes, kin) // if asking is usual now, this change made it so
-			said := 0
 			for _, d := range all {
 				_, had := was[d.file+"\x00"+d.name]
 				had = had || !changed[d.file]
-				if d.write != write || len(d.asks) > 0 || d.open || said >= 5 || had && !began {
+				if d.write != write || len(d.asks) > 0 || d.open || had && !began {
 					continue
 				}
-				yes, kin, how := norm(all, write, d)
-				if !usual(yes, kin) {
-					continue
+				if yes, kin, _ := norm(all, write, d); usual(yes, kin) {
+					d.had = had
+					lax = append(lax, d)
 				}
-				said++
-				still := ""
-				if had {
-					still = "still "
-				}
-				k.say("open-door", model.Warn, d.file, d.line, d.says()+" "+still+"does not ask who is calling", asked(d, yes, kin, how),
-					"Ask the same way, or say in a comment that anyone may call it.")
 			}
 		}
+		k.unguarded(all, lax)
 	}
+}
+
+// unguarded says which doors do not ask: once for each file, and once for all
+// of them when they are in many files.
+func (k *look) unguarded(all, lax []door) {
+	in := map[string][]door{}
+	for _, d := range lax {
+		in[d.file] = append(in[d.file], d)
+	}
+	files := make([]string, 0, len(in))
+	for f := range in {
+		files = append(files, f)
+	}
+	sort.Strings(files)
+	const fix = "Ask the same way, or say in a comment that anyone may call it."
+	if len(files) > 3 {
+		var where []string
+		for _, f := range files {
+			for _, d := range in[f] {
+				where = append(where, fmt.Sprintf("%s:%d", d.file, d.line))
+			}
+		}
+		k.say("open-door", model.Warn, in[files[0]][0].file, in[files[0]][0].line, fmt.Sprintf("%d ways in do not ask who is calling", len(lax)), "They are "+some(where, 12)+". "+share(all), fix)
+		return
+	}
+	for _, f := range files {
+		ds := in[f]
+		sort.Slice(ds, func(i, j int) bool { return ds[i].line < ds[j].line })
+		still := ""
+		if ds[0].had {
+			still = "still "
+		}
+		if d := ds[0]; len(ds) == 1 {
+			yes, kin, how := norm(all, d.write, d)
+			k.say("open-door", model.Warn, d.file, d.line, d.says()+" "+still+"does not ask who is calling", asked(d, yes, kin, how), fix)
+			continue
+		}
+		var names []string
+		for _, d := range ds {
+			names = append(names, d.says())
+		}
+		k.say("open-door", model.Warn, f, ds[0].line, fmt.Sprintf("%d ways in here %sdo not ask who is calling", len(ds), still), "They are "+some(names, 6)+". "+share(all), fix)
+	}
+}
+
+// share says how many of an app's doors ask, reading and writing together.
+func share(all []door) string {
+	r, rs, how := norm(all, false, door{})
+	w, ws, more := norm(all, true, door{})
+	for x, n := range more {
+		how[x] += n
+	}
+	return fmt.Sprintf("%d of the %d ways into this app do, with %s.", r+w, rs+ws, strings.Join(most(how, 2), " or "))
+}
+
+// some lists the first few.
+func some(all []string, top int) string {
+	switch n := len(all); {
+	case n > top:
+		return strings.Join(all[:top], ", ") + fmt.Sprintf(" and %d more", n-top)
+	case n > 1:
+		return strings.Join(all[:n-1], ", ") + " and " + all[n-1]
+	}
+	return strings.Join(all, "")
 }
 
 func asked(d door, yes, kin int, how map[string]int) string {

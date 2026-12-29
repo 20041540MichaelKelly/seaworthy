@@ -467,7 +467,7 @@ func (k *look) unreadAnswers() {
 				rest = rest[:e[0]]
 			}
 			q := regexp.QuoteMeta(name)
-			if regexp.MustCompile(`\b`+q+`\s*\.\s*json\(`).MatchString(rest) && !regexp.MustCompile(`\b`+q+`\s*\??\.\s*(ok|status|redirected|type)\b|\breturn\s+`+q+`\s*[;,)}\n]|\b(check\w*|assert\w*|ensure\w*|throw\w*|handle\w*|parse\w*)\s*\(\s*`+q+`\b|\{[^}]*\bok\b[^}]*\}\s*=\s*`+q+`\b`).MatchString(rest) && !g.explained(n) && !regexp.MustCompile(`\.\s*(success|ok|error|errors|message|status|detail)\b`).MatchString(rest) {
+			if regexp.MustCompile(`\b`+q+`\s*\.\s*json\(`).MatchString(rest) && !regexp.MustCompile(`\b`+q+`\s*\??\.\s*(ok|status|redirected|type)\b|\breturn\s+`+q+`\s*[;,)}\n]|\b(check\w*|assert\w*|ensure\w*|throw\w*|handle\w*|parse\w*)\s*\(\s*`+q+`\b|\{[^}]*\bok\b[^}]*\}\s*=\s*`+q+`\b`).MatchString(rest) && !g.explained(n) && !regexp.MustCompile(`\.\s*(success|ok|error|errors|message|status|detail)\b`).MatchString(rest) && !k.again("unread-answer", c.Path) {
 				k.say("unread-answer", model.Warn, c.Path, n, "Reads the answer without looking whether the request worked", "fetch does not fail on a 404 or a 500, so an error page is read as if it were the data.", "Check "+name+".ok first.")
 			}
 		}

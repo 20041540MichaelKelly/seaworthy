@@ -377,23 +377,30 @@ func steady(t string) bool {
 
 // also says something about a line once for each file, and counts the others.
 func (k *look) also(rule, file string, line int, title, text, why, fix string) {
+	if !k.again(rule, file) {
+		k.say(rule, model.Warn, file, line, title+": `"+text+"`", why, fix)
+	}
+}
+
+// again counts one more of what was already said about a file.
+func (k *look) again(rule, file string) bool {
 	for i, f := range k.out {
 		if f.Rule != rule || f.File != file {
 			continue
 		}
-		n := 1
-		if at := strings.LastIndex(f.Detail, " There "); at >= 0 {
-			fmt.Sscanf(f.Detail[at:], " There %s %d", new(string), &n)
-			k.out[i].Detail, n = f.Detail[:at], n+1
+		n, said := 1, f.Detail
+		if at := strings.LastIndex(said, "There "); at >= 0 && strings.HasSuffix(said, " more like it in this file.") {
+			fmt.Sscanf(said[at:], "There %s %d", new(string), &n)
+			said, n = strings.TrimSpace(said[:at]), n+1
 		}
-		if n == 1 {
-			k.out[i].Detail += " There is 1 more like it in this file."
-		} else {
-			k.out[i].Detail += fmt.Sprintf(" There are %d more like it in this file.", n)
+		more := "There is 1 more like it in this file."
+		if n > 1 {
+			more = fmt.Sprintf("There are %d more like it in this file.", n)
 		}
-		return
+		k.out[i].Detail = strings.TrimSpace(said + " " + more)
+		return true
 	}
-	k.say(rule, model.Warn, file, line, title+": `"+text+"`", why, fix)
+	return false
 }
 
 // ---- Tables anyone can read ----
@@ -770,6 +777,7 @@ var (
 var words = []string{"real", "actual", "production", "in prod", "full", "demo", "illustration", "placeholder", "stub", "mock", "dummy", "fake", "implemented", "wired", "hooked", "simulat", "replace", "lorem", "rest of", "remainder", "...", "goes here", "would go", "temporary", "ai model", "language model", "here's", "here is", "todo", "fixme", "xxx", "hack"}
 
 func (k *look) unfinished() {
+	said, last := map[string]bool{}, ""
 	for _, c := range k.changes {
 		if tool.MatchString(c.Path) {
 			continue
@@ -781,7 +789,10 @@ func (k *look) unfinished() {
 				continue
 			}
 			if unready.MatchString(t) && !denied.MatchString(t) {
-				k.say("unfinished", model.Warn, c.Path, l.N, "Says itself that it is not finished: `"+clip(t, 110)+"`", "", "Finish it, or take it out of this change.")
+				if !said[t] || c.Path == last { // the same words in another file are the same piece of work
+					k.also("unfinished", c.Path, l.N, "Says itself that it is not finished", clip(t, 110), "", "Finish it, or take it out of this change.")
+				}
+				said[t], last = true, c.Path
 			} else if m := marked.FindString(t); m != "" {
 				k.say("to-do", model.Info, c.Path, l.N, "Leaves work for later: `"+clip(t, 110)+"`", "", "")
 			}
