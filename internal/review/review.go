@@ -42,6 +42,7 @@ type look struct {
 	pages    map[string]*page
 	net      *graph
 	kin      map[string][]door // by app
+	seen     map[string]string // each secret, and the first file it was in
 	out      []model.Finding
 }
 

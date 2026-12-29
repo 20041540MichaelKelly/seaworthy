@@ -79,15 +79,36 @@ func (k *look) secrets() {
 					what, shown = "the value of "+m[1], m[2]
 				}
 			}
-			if what != "" {
+			if what != "" && !k.told(shown, c.Path) {
 				k.say("secret", model.Block, c.Path, l.N, "Holds "+what+": "+shown[:min(8, len(shown))]+"…", everyone, "Replace it where it was made, so that this one stops working, and read the new one from a setting.")
+			}
+			if what != "" {
 				continue
 			}
-			if m := dressed.FindStringSubmatch(l.Text); m != nil && product(c.Path) && muddle(m[2]) > 3.6 && strings.ContainsAny(m[2], "0123456789") && !strings.Contains(m[2], "..") && !regexp.MustCompile(`^[a-z]+([-_.][a-z0-9]+)+$`).MatchString(m[2]) {
+			if m := dressed.FindStringSubmatch(l.Text); m != nil && product(c.Path) && muddle(m[2]) > 3.6 && strings.ContainsAny(m[2], "0123456789") && !strings.Contains(m[2], "..") && !regexp.MustCompile(`^[a-z]+([-_.][a-z0-9]+)+$`).MatchString(m[2]) && !k.told(m[2], c.Path) {
 				k.say("secret", model.Warn, c.Path, l.N, "`"+m[1]+"` looks like a real secret written into the code: "+m[2][:4]+"…", everyone, "If it is real, replace it where it was made and read the new one from a setting.")
 			}
 		}
 	}
+}
+
+// told says whether a secret was already found in another file, and adds this one to it.
+func (k *look) told(secret, file string) bool {
+	if k.seen == nil {
+		k.seen = map[string]string{}
+	}
+	first, ok := k.seen[secret]
+	if !ok || strings.HasPrefix(secret, "-----") { // every private key starts like that
+		k.seen[secret] = file
+		return false
+	}
+	for i, f := range k.out {
+		if f.Rule == "secret" && f.File == first && first != file && strings.Contains(f.Title, secret[:4]) && !strings.Contains(f.Detail, file) {
+			k.out[i].Detail += " It is in " + file + " too."
+			break
+		}
+	}
+	return true
 }
 
 // keyed says whether what follows the first line of a key is a key.
@@ -168,7 +189,7 @@ var risky = []struct {
 		"It is the same for everyone, and it is in the code for all to read.", "Check it against what is stored for that person."},
 	{"plain-password", "Compares a password as it was typed", regexp.MustCompile(`\.password\s*[!=]==?\s*\w|[\w)]\s*[!=]==?\s*\w+\.password\b`), regexp.MustCompile(`(?i)confirm|repeat|===?\s*(''|""|null|undefined)|old|new|typeof|form\w*\.|values|\bvalue\b|watch\(`),
 		"That only works if passwords are stored as they are, so whoever sees the table has them all.", "Store a hash, from bcrypt, scrypt or argon2, and compare with its own function."},
-	{"known-secret", "Falls back to a secret that everyone can read here", regexp.MustCompile(`(?i)\w*(?:secret|private_?key|jwt_?key|signing_?key|encryption_?key|password)\w*['"]?\]?\s*\)?\s*(?:\|\||\?\?)\s*['"][^'"\s]{3,}['"]|(?:getenv|environ\.get)\(\s*['"]\w*(?:SECRET|PRIVATE_KEY|JWT|PASSWORD)\w*['"]\s*,\s*['"][^'"\s]{3,}['"]`), regexp.MustCompile(`(?:\|\||\?\?|,)\s*['"][A-Z][A-Z0-9_]+['"]`),
+	{"known-secret", "Falls back to a secret that everyone can read here", regexp.MustCompile(`(?i)\w*(?:secret|private_?key|jwt_?key|signing_?key|encryption_?key|password)\w*['"]?\]?\s*\)?\s*(?:\|\||\?\?)\s*['"][^'"\s]{3,}['"]|(?:getenv|environ\.get)\(\s*['"]\w*(?:SECRET|PRIVATE_KEY|JWT|PASSWORD)\w*['"]\s*,\s*['"][^'"\s]{3,}['"]`), regexp.MustCompile(`(?:\|\||\?\?|,)\s*['"][A-Z][A-Z0-9_]+['"]|(?i:password|secret|key)_?(?i:method|mode|type|policy|field|name|label|hint|length|reset|url|path|id|source|provider)\w*['"]?\]?\s*\)?\s*(?:\|\||\?\?)`),
 		"If the setting is ever missing, nobody notices, and anyone can sign what they like.", "Stop with an error when it is missing."},
 	{"open-cookie", "Lets any script on the page read the sign-in cookie", regexp.MustCompile(`\bres(?:ponse)?\.cookie\(\s*['"]\w*(?i:token|session|auth|jwt)\w*['"]|\bdocument\.cookie\s*=\s*['"` + "`" + `]\w*(?i:token|session|auth|jwt)\w*=`), regexp.MustCompile(`(?i)httpOnly|\{\s*$|options|opts|config`),
 		"One script that should not be there is enough to take over the account.", "Set httpOnly, secure and sameSite."},
@@ -217,7 +238,7 @@ func (k *look) risks() {
 				shown := t
 				switch r.rule {
 				case "sql-from-text", "shell-from-text":
-					if r.rule == "sql-from-text" && steady(t) || fixedHere(g, t) {
+					if r.rule == "sql-from-text" && steady(t) || r.rule == "shell-from-text" && counted(t) || fixedHere(g, t) {
 						continue
 					}
 				case "unescaped-html":
@@ -270,6 +291,17 @@ var (
 
 // drawn is what colours code in, and gives back safe HTML.
 var drawn = regexp.MustCompile(`from\s*['"](shiki|@shikijs/[\w-]+|prismjs|prism-react-renderer|highlight\.js[\w/.-]*|sugar-high|katex|bright)['"]|\bcodeToHtml\b|\bhighlighter\b`)
+
+// counted says whether all that goes into a line is a number, by its name.
+func counted(t string) bool {
+	ms := hole.FindAllStringSubmatch(t, -1)
+	for _, m := range ms {
+		if !regexp.MustCompile(`(?i)^\s*([\w.]*\b(\w*(pid|port)|process\.pid)|Number\(.*\)|parseInt\(.*\))\s*$`).MatchString(m[1]) {
+			return false
+		}
+	}
+	return len(ms) > 0
+}
 
 // fixedHere says whether all that goes into a line is spelled out in the same file.
 func fixedHere(g *page, t string) bool {
@@ -826,6 +858,8 @@ func (k *look) users() map[string]int {
 	return out
 }
 
+var helps = regexp.MustCompile(`['"](vitest|jest|@jest/\w+|chai|mocha|node:test|@playwright/test|@testing-library/[\w-]+|@storybook/[\w-]+|cypress|sinon|msw|supertest)(/[\w-]+)*['"]`)
+
 var conventional = regexp.MustCompile(`(^|/)(\+[\w.@()-]+|hooks(\.\w+)?|route|middleware|proxy|instrumentation|page|layout|template|loading|error|global-error|not-found|default|forbidden|unauthorized|robots|sitemap|manifest|icon|apple-icon|opengraph-image|twitter-image|entry[.-]\w+|index|main|mod|app|server|client|router|start|worker|service-worker|sw|params/[^/]+|i18n/request|[^/]*\.(config|setup)|[^/]*global-?setup[^/]*|[^/]*\.remote)\.[jt]sx?$|(^|/)(\+[\w@()-]+|App)\.svelte$|(^|/)(pages|routes|commands|migrations|plugins|functions|workers?|jobs|cron|cli|bin|layouts|skills|assets|registry|showcase)/`)
 
 func (k *look) unused() {
@@ -837,8 +871,8 @@ func (k *look) unused() {
 			continue
 		}
 		g := k.open(c.Path)
-		if ext := path.Ext(c.Path); ext != ".svelte" && ext != ".vue" && !regexp.MustCompile(`(?m)^export\b`).MatchString(g.bones) {
-			continue // it does something by being run
+		if ext := path.Ext(c.Path); ext != ".svelte" && ext != ".vue" && !regexp.MustCompile(`(?m)^export\b`).MatchString(g.bones) || helps.MatchString(g.code) {
+			continue // it does something by being run, or it is there for the tests
 		}
 		if users == nil {
 			users = k.users()

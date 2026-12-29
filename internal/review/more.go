@@ -352,6 +352,11 @@ func (k *look) missing() {
 				continue // where it runs is not clear from the line
 			}
 			for _, m := range runsFile.FindAllStringSubmatch(l.Text, -1) {
+				if at := regexp.MustCompile(`(?m)^\s*path:\s*['"]?(?:\./)?([\w.-]+)`).FindAllStringSubmatch(text, -1); at != nil && strings.HasPrefix(c.Path, ".github/") {
+					for _, x := range at { // the folder a workflow puts the repository in
+						m[1] = strings.TrimPrefix(strings.TrimPrefix(m[1], "./"), x[1]+"/")
+					}
+				}
 				if f := path.Join(dir, m[1]); !k.now.Has(f) && !k.now.Has(path.Clean(m[1])) && !regexp.MustCompile(`(^|/)(dist|build|out|output|lib|target|node_modules|\.[\w-]+)/`).MatchString(f) && !strings.HasPrefix(f, "..") {
 					k.say("no-such-file", model.Warn, c.Path, l.N, "Runs `"+m[1]+"`, which is not in the repository", "It stops there.", "Check the path, or add the file.")
 				}
@@ -443,6 +448,20 @@ var (
 	unasked = regexp.MustCompile(`\brequests\.(?:get|post|put|patch|delete|head)\(`)
 )
 
+// tried says whether text ends inside the block of a try.
+func tried(s string) bool {
+	for d, i := 0, len(s)-1; i >= 0; i-- {
+		if s[i] == '}' {
+			d++
+		} else if s[i] == '{' {
+			if d--; d < 0 {
+				return strings.HasSuffix(strings.TrimSpace(s[:i]), "try")
+			}
+		}
+	}
+	return false
+}
+
 func (k *look) unreadAnswers() {
 	for _, c := range k.changes {
 		if tool.MatchString(c.Path) {
@@ -463,8 +482,17 @@ func (k *look) unreadAnswers() {
 				continue
 			}
 			rest := g.bones[m[1]:]
-			if e := regexp.MustCompile(`(?m)^[ \t]{0,2}\}`).FindStringIndex(rest); e != nil {
-				rest = rest[:e[0]]
+			for d, i := 0, 0; i < len(rest); i++ { // it is known up to the end of its block
+				if rest[i] == '{' {
+					d++
+				} else if rest[i] == '}' {
+					if d--; d < 0 {
+						rest = rest[:i]
+					}
+				}
+			}
+			if tried(g.bones[:m[0]]) && !regexp.MustCompile(`(\|\||\?\?)\s*(\[\]|\{\s*\}|0\b|null\b|''|"")`).MatchString(rest) {
+				continue // an error page is not the data either, and that is caught
 			}
 			q := regexp.QuoteMeta(name)
 			if regexp.MustCompile(`\b`+q+`\s*\.\s*json\(`).MatchString(rest) && !regexp.MustCompile(`\b`+q+`\s*\??\.\s*(ok|status|redirected|type)\b|\breturn\s+`+q+`\s*[;,)}\n]|\b(check\w*|assert\w*|ensure\w*|throw\w*|handle\w*|parse\w*)\s*\(\s*`+q+`\b|\{[^}]*\bok\b[^}]*\}\s*=\s*`+q+`\b`).MatchString(rest) && !g.explained(n) && !regexp.MustCompile(`\.\s*(success|ok|error|errors|message|status|detail)\b`).MatchString(rest) && !k.again("unread-answer", c.Path) {
