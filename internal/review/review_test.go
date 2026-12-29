@@ -158,7 +158,7 @@ func TestReview(t *testing.T) {
 
 		// Lines that do less than they seem to.
 		{"only the first one", nil, files{"src/a.ts": "a = b.replace(\"\\r\", '');\na = b.replaceAll(\"\\r\", '');\na = b.replace(/\\r/g, '');\na = b.replace('-', '');\n"}, []string{"first-only src/a.ts:1"}},
-		{"a backslash that is left alone", nil, files{"src/a.ts": "a = b.replace(/\\|/g, \"\\\\|\");\na = b.replace(/\\\\/g, \"\\\\\\\\\").replace(/\\|/g, \"\\\\|\");\na = b.replace(/\\./g, \"\\\\.\");\n"}, []string{"half-escaped src/a.ts:1"}},
+		{"a backslash that is left alone", nil, files{"src/a.ts": "a = b.replace(/\"/g, '\\\\\"');\na = b.replace(/\\\\/g, '\\\\\\\\').replace(/\"/g, '\\\\\"');\na = b.replace(/\\./g, '\\\\.');\n"}, []string{"half-escaped src/a.ts:1"}},
 		{"nought counts as nothing", nil, files{"src/a.ts": "a = xs.filter((x) => x.order);\nb = xs.filter((x) => x.name);\nc = p.opacity || 1;\nd = p.opacity ?? 1;\n"}, []string{"zero-is-missing src/a.ts:1"}},
 		{"a first one that may not be there", nil, files{"src/a.ts": "a = rows ? rows[0].id : 1;\nb = rows?.[0]?.id ?? 1;\n"}, []string{"empty-is-true src/a.ts:1"}},
 		{"after the last one", nil, files{"src/a.ts": "a = today <= Date.parse(weeks[i + 1]?.date);\n"}, []string{"no-next src/a.ts:1"}},
@@ -206,6 +206,8 @@ func TestReview(t *testing.T) {
 		{"a quote escaped after the backslash, a line before", nil, files{"src/a.ts": "export const toml = (s) => s\n  .replace(/\\\\/g, '\\\\\\\\')\n  .replace(/\"/g, '\\\\\"')\n  .replace(/\\n/g, '\\\\n');\n"}, nil},
 		{"the way back out of a migration", nil, files{"migrations/1.sql": "CREATE TABLE a (id int);\nDROP TABLE b;\n-- migrate:down\nDROP TABLE a;\n"}, []string{"drops-data migrations/1.sql:2"}},
 		{"a way in that is called test-call", files{"app/api/a/route.ts": "export async function GET() { return Response.json({ a: 1 }); }\n"}, files{"app/api/test-call/route.ts": "export async function POST() { return Response.json({ a: 1 }); }\n", "app/page.tsx": "const r = await fetch('/api/test-call', { method: 'POST' });\nconst s = await fetch('/api/best-call', { method: 'POST' });\nif (r.ok && s.ok) go();\n"}, []string{"no-such-door app/page.tsx:2"}},
+		{"it only looks for such a line", nil, files{"src/a.go": "package a\n\nvar bad = regexp.MustCompile(`rejectUnauthorized: false|TODO|this is a placeholder`)\n"}, nil},
+		{"a bar in a table", nil, files{"src/a.ts": "export const cell = (s) => s.replaceAll('|', '\\\\|');\n"}, nil},
 		{"the cookie is taken away", nil, files{"src/a.ts": "export const out = () => { document.cookie = 'session_token=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;'; };\n"}, nil},
 		{"the key of a Firebase page", nil, files{"src/a.ts": fake("export const c = { apiKey: 'AIza", "SyD3k9Qm2Lx8Rf1Tz7Wb4Nv6Hc0Jp5Gs1', authDomain: 'x.firebaseapp.com' };\n"), "src/b.ts": fake("export const c = { apiKey: 'AIza", "SyD3k9Qm2Lx8Rf1Tz7Wb4Nv6Hc0Jp5Gs2' };\n")}, []string{"secret src/b.ts:1"}},
 		{"one address of somebody's own machine", nil, files{"src/a.ts": "await fetch('http://localhost:3001/a');\n", "src/b.ts": "await fetch('http://localhost:3001/b');\nawait fetch('http://localhost:9000/b');\n"}, []string{"own-machine src/a.ts:1", "own-machine src/b.ts:2"}},

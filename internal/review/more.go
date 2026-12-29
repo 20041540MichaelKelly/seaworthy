@@ -22,7 +22,7 @@ var slips = []struct {
 }{
 	{"first-only", "Replaces only the first one", regexp.MustCompile(`\.replace\(\s*(?:"(?:\\[rnt]|['<>&]|\\")"|'(?:\\[rnt]|["<>&]|\\')')\s*,`), nil,
 		"Given text instead of a pattern, replace stops after one.", "Use replaceAll, if they should all go."},
-	{"half-escaped", "Escapes a quote, but not the backslash it escapes it with", regexp.MustCompile("\\.replace(?:All)?\\(\\s*(?:/\\\\?[\"'`|]/g|\"['`|]\"|'[\"`|]')\\s*,\\s*[\"'`]\\\\\\\\(?:\\\\?[\"'`|]|\\$&)"), regexp.MustCompile(`/\\\\/g|\[[^\]]*\\\\`),
+	{"half-escaped", "Escapes a quote, but not the backslash it escapes it with", regexp.MustCompile("\\.replace(?:All)?\\(\\s*(?:/\\\\?[\"'`]/g|\"['`]\"|'[\"`]')\\s*,\\s*[\"'`]\\\\\\\\(?:\\\\?[\"'`]|\\$&)"), regexp.MustCompile(`/\\\\/g|\[[^\]]*\\\\`),
 		"Text that ends in a backslash undoes it.", "Escape backslashes first."},
 	{"zero-is-missing", "Treats 0 as if nothing had been given", regexp.MustCompile(`\.filter\(\s*\(?(\w+)\)?\s*=>\s*!?\s*\w+(?:\??\.\w+)*\??\.(?:order|index|idx|position|rank|priority|row|col|column|offset|lat|lng|latitude|longitude|start)\s*\)|\b(?:order|index|idx|position|rank|opacity|volume|latitude|longitude|temperature)\s*\|\|\s*(?:[1-9]|0?\.\d|-1)`), nil,
 		"0 is a fair answer here, and it counts as no answer.", "Compare with undefined or null, or use ??."},

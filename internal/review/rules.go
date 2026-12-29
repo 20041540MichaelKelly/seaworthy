@@ -208,6 +208,9 @@ func (k *look) risks() {
 				continue
 			}
 			t, low := code[l.N-1], strings.ToLower(code[l.N-1])
+			if describes.MatchString(t) {
+				continue // it looks for such a thing, and does not do it
+			}
 			for _, r := range risky {
 				if !holds(low, hints[r.rule]) {
 					continue // the rest is slower, and most lines stop here
@@ -251,6 +254,9 @@ func (k *look) risks() {
 		}
 	}
 }
+
+// describes is a line that says what some text looks like.
+var describes = regexp.MustCompile("\\bregexp\\.MustCompile\\(|\\bnew RegExp\\(|\\bre\\.compile\\(|^\\s*[`'\"]\\|")
 
 // hints are words of which a line must hold at least one for a rule to apply.
 var hints = map[string][]string{
@@ -836,7 +842,7 @@ func (k *look) unfinished() {
 		had, at := k.before(c).text, newLines(c).at
 		for _, l := range c.Added {
 			t := strings.TrimSpace(l.Text)
-			if !at[l.N] || !holds(strings.ToLower(t), words) || strings.Contains(had, t) || regexp.MustCompile(`placeholder\s*[=:]|(?i)\btests?\b`).MatchString(l.Text) {
+			if !at[l.N] || !holds(strings.ToLower(t), words) || describes.MatchString(t) || strings.Contains(had, t) || regexp.MustCompile(`placeholder\s*[=:]|(?i)\btests?\b`).MatchString(l.Text) {
 				continue
 			}
 			if regexp.MustCompile(`^//\s*//`).MatchString(t) || strings.Contains(strings.ToLower(t), "env") && strings.Contains(strings.ToLower(strings.Join(k.open(c.Path).lines[min(l.N, len(k.open(c.Path).lines)):min(l.N+3, len(k.open(c.Path).lines))], " ")), "env") {
