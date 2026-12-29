@@ -68,14 +68,37 @@ func TestWhatIsNotThisChangesDoing(t *testing.T) {
 
 	claim := model.Finding{Rule: "failtopass", Level: model.Block, Title: "The new tests pass on the old code too, so they do not test this change: `e2e/a.spec.ts`, `e2e/b.spec.ts`"}
 	ran := []criteria.Case{{Name: "test/x.test.ts adds"}}
-	if got := unrun([]model.Finding{claim}, ran); len(got) != 1 || got[0].Level != model.Warn || got[0].Rule != "not-run" {
+	none := func(string) (bool, bool) { return false, true }
+	if got := unrun([]model.Finding{claim}, ran, none); len(got) != 1 || got[0].Level != model.Warn || got[0].Rule != "not-run" {
 		t.Errorf("tests that never ran: %+v", got)
 	}
-	if got := unrun([]model.Finding{claim}, append(ran, criteria.Case{Name: "e2e/b.spec.ts opens"})); got[0].Level != model.Block {
+	if got := unrun([]model.Finding{claim}, append(ran, criteria.Case{Name: "e2e/b.spec.ts opens"}), none); got[0].Level != model.Block {
 		t.Errorf("one of them did run: %+v", got)
 	}
-	if got := unrun([]model.Finding{claim}, []criteria.Case{{Name: "adds"}}); got[0].Level != model.Block {
+	if got := unrun([]model.Finding{claim}, []criteria.Case{{Name: "adds"}}, none); got[0].Level != model.Block {
 		t.Errorf("this runner does not name files: %+v", got)
+	}
+
+	repo, sha := history(t, map[string]string{
+		"package.json":         `{"scripts":{"test":"vitest run","test:e2e":"playwright test"}}`,
+		"e2e/a.spec.ts":        "import { test } from '@playwright/test';\n",
+		"e2e/b.spec.ts":        "import { test } from \"@playwright/test\";\n",
+		"e2e/shop.feature":     "Feature: shop\n",
+		"src/x.test.ts":        "import { test } from 'vitest';\n",
+		"web/package.json":     `{"scripts":{"test":"playwright test"}}`,
+		"web/e2e/home.spec.ts": "import { test } from '@playwright/test';\n",
+	})
+	e := &evidence{Context: Context{Repo: repo, Head: sha[0]}}
+	for files, want := range map[string]model.Level{
+		"e2e/a.spec.ts`, `e2e/b.spec.ts`, `e2e/shop.feature": model.Warn,
+		"e2e/a.spec.ts`, `src/x.test.ts":                     model.Block, // one of them did run
+		"web/e2e/home.spec.ts":                               model.Block, // here that is what the test command runs
+		"e2e/shop.feature":                                   model.Block, // nothing to go by
+	} {
+		claim := model.Finding{Rule: "failtopass", Level: model.Block, Title: "The new tests pass on the old code too, so they do not test this change: `" + files + "`"}
+		if got := unrun([]model.Finding{claim}, nil, e.apart); len(got) != 1 || got[0].Level != want {
+			t.Errorf("%s: %+v, want %v", files, got, want)
+		}
 	}
 
 	lost, same := model.Finding{Title: "**Home page**: 404 from http://127.0.0.1:1/"}, model.Finding{Title: "UI code changed, but none of the screens checked look different"}

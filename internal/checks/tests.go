@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -202,8 +203,9 @@ func tests(e *evidence) model.Check {
 	if old != "" {
 		out.Blind = append(out.Blind, old)
 	}
+	found = unrun(found, r.after, e.apart)
 	if rerr == nil {
-		found = plain(e, r, unrun(found, r.after), held)
+		found = plain(e, r, found, held)
 	}
 	// Changed answers are easier to judge next to what was asked for.
 	if asked, _, _ := Mentioned(e.Repo, e.Base, e.Head, e.About, e.Policy.Projects()).Claims(e.Tickets); len(asked) > 0 {
@@ -443,23 +445,54 @@ func broken(fs []model.Finding) (left []model.Finding, said string) {
 	return
 }
 
+// apart says whether a file has tests for a browser that the project's own test
+// command does not run, and whether it is code at all.
+func (e *evidence) apart(file string) (is, code bool) {
+	b, ok := e.Repo.Show(e.Head, file)
+	if !ok || !regexp.MustCompile(`\.[cm]?[jt]sx?$`).MatchString(file) {
+		return false, false
+	}
+	m := regexp.MustCompile(`['"](@playwright|playwright|cypress|@wdio|webdriverio|testcafe|nightwatch)[/'"-]`).FindSubmatch(b)
+	if m == nil {
+		return false, true
+	}
+	var j struct{ Scripts map[string]string }
+	for dir := path.Dir(file); ; dir = path.Dir(dir) {
+		if b, ok := e.Repo.Show(e.Head, path.Join(dir, "package.json")); ok {
+			if json.Unmarshal(b, &j); strings.Contains(j.Scripts["test"], strings.Trim(string(m[1]), "@")) {
+				return false, true
+			}
+		}
+		if dir == "." || dir == "/" {
+			return true, true
+		}
+	}
+}
+
 // unrun corrects a complaint that new tests pass on the old code, when they
 // were never run at all: a browser test often has a command of its own.
-func unrun(fs []model.Finding, ran []criteria.Case) (out []model.Finding) {
+func unrun(fs []model.Finding, ran []criteria.Case, apart func(string) (bool, bool)) (out []model.Finding) {
 	named := false // whether this runner says which file a test is in
 	for _, c := range ran {
 		named = named || namedIn.MatchString(c.Name)
 	}
 	for _, f := range fs {
-		if f.Rule != "failtopass" || !named || !strings.HasPrefix(f.Title, "The new tests pass on the old code too") {
+		if f.Rule != "failtopass" || !strings.HasPrefix(f.Title, "The new tests pass on the old code too") {
 			out = append(out, f)
 			continue
 		}
 		var idle, asked []string
 		for _, m := range ticked.FindAllStringSubmatch(f.Title, -1) {
-			on := false
+			on, code := false, true
+			if !named { // nobody made a list, so it goes by what is in the file
+				on, code = apart(m[1])
+				on = !on
+			}
 			for _, c := range ran {
 				on = on || strings.Contains(c.Name, m[1])
+			}
+			if !code {
+				continue // a text that goes with them
 			}
 			if asked = append(asked, m[1]); !on {
 				idle = append(idle, m[1])
