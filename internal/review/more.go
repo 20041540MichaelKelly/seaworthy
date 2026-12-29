@@ -94,6 +94,12 @@ func texts(s string) map[string]bool {
 }
 
 func (k *look) languages() {
+	type gap struct {
+		file, text string
+		line, most int
+		in, lack   []string
+	}
+	gaps, order := map[string]*gap{}, []string{}
 	for _, c := range k.every {
 		key, lang := language(c.Path)
 		if key == "" || c.Old == "" || tests.MatchString(c.Path) || made.MatchString(c.Path) || !regexp.MustCompile(`\.(json|[jt]s|mjs|ya?ml)$`).MatchString(c.Path) {
@@ -140,10 +146,20 @@ func (k *look) languages() {
 				lack, most = append(lack, other), max(most, n)
 			}
 		}
-		if len(lack) > 0 {
-			k.say("untranslated", model.Warn, c.Path, line, plural(most, "new text")+" in "+lang+" and not in "+strings.Join(lack[:min(6, len(lack))], ", "),
-				"Such as `"+add[0]+"`. The languages had the same texts until this change.", "Add them there too.")
+		if len(lack) == 0 {
+			continue
 		}
+		id := key + " " + strings.Join(lack, " ")
+		if gaps[id] == nil {
+			order, gaps[id] = append(order, id), &gap{file: c.Path, line: line, text: add[0], lack: lack}
+		}
+		g := gaps[id]
+		g.in, g.most = append(g.in, lang), max(g.most, most)
+	}
+	for _, id := range order { // once, however many languages do have it
+		g := gaps[id]
+		k.say("untranslated", model.Warn, g.file, g.line, plural(g.most, "new text")+" in "+some(g.in, 3)+", and not in "+some(g.lack, 6),
+			"Such as `"+g.text+"`. The languages had the same texts until this change.", "Add it there too.")
 	}
 }
 

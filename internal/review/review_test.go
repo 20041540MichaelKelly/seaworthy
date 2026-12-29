@@ -295,6 +295,13 @@ func TestOnce(t *testing.T) {
 		}
 		return out
 	}
+	said := func(more ...string) string {
+		out := "{\n"
+		for _, x := range append([]string{"a", "b", "c", "d", "e"}, more...) {
+			out += "\"" + x + "\": \"" + x + "\",\n"
+		}
+		return out + "}\n"
+	}
 	kept := "@router.post('/a')\nasync def a(x: X, me=Depends(require_admin)):\n    return 1\n\n@router.get('/b')\nasync def b(me=Depends(require_admin)):\n    return 1\n\n"
 	for i := 0; i < 11; i++ {
 		kept += fmt.Sprintf("@router.post('/k%d')\nasync def k%d(x: X, me=Depends(require_admin)):\n    return 1\n\n", i, i)
@@ -304,6 +311,8 @@ func TestOnce(t *testing.T) {
 		after files
 		want  []string // title | detail
 	}{
+		{"a text that one of four languages lacks", files{"i18n/en.json": said("f"), "i18n/fr.json": said("f"), "i18n/de.json": said("f")}, []string{
+			"i18n/de.json:7 1 new text in de, en and fr, and not in ga | Such as `f`. The languages had the same texts until this change."}},
 		{"two in one file", files{"shop.py": open("wipe", "drop")}, []string{
 			"shop.py:2 2 ways in here do not ask who is calling | They are wipe and drop. 13 of the 15 ways into this app do, with Depends(require_admin)."}},
 		{"in four files", files{"a1.py": open("one"), "a2.py": open("two"), "a3.py": open("three"), "a4.py": open("four")}, []string{
@@ -314,7 +323,7 @@ func TestOnce(t *testing.T) {
 			"src/index.ts:1 Reads the answer without looking whether the request worked | fetch does not fail on a 404 or a 500, so an error page is read as if it were the data. There is 1 more like it in this file."}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			r, at := repo(t, files{"api.py": kept, "package.json": "{}"}, c.after)
+			r, at := repo(t, files{"api.py": kept, "package.json": "{}", "i18n/en.json": said(), "i18n/ga.json": said(), "i18n/fr.json": said(), "i18n/de.json": said()}, c.after)
 			rep, err := Look(r, at[0], at[1], "")
 			if err != nil {
 				t.Fatal(err)
